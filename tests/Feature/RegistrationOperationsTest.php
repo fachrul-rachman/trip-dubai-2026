@@ -1,0 +1,433 @@
+<?php
+
+use App\Domain\Registration\DraftAccess;
+use App\Domain\Registration\Screening;
+use App\Jobs\ScreenTripDocument;
+use App\Models\Admin;
+use App\Models\Participant;
+use App\Models\ProgramSetting;
+use App\Models\Registration;
+use App\Models\RegistrationDraft;
+use App\Models\RewardEligibility;
+use App\Models\TripDocument;
+use Illuminate\Foundation\Testing\TestCase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
+
+beforeEach(function () {
+    $this->useTripPostgres();
+    $this->withCredentials();
+    Storage::fake('local');
+    Bus::fake([ScreenTripDocument::class]);
+    Http::preventStrayRequests();
+    config([
+        'trip.document_disk' => 'local', 'trip.openai_identity_approved' => false,
+        'trip.turnstile_secret_key' => null, 'trip.turnstile_site_key' => null,
+        'trip.participant_limit' => 10, 'trip.agency_suffix' => '[0-9]+',
+    ]);
+    ProgramSetting::query()->findOrFail(1)->forceFill([
+        'opens_at' => now()->subDay(), 'closes_at' => now()->addDay(), 'bank_account' => '00000023',
+        'bank_name' => 'Synthetic Bank', 'bank_holder' => 'Synthetic Account', 'support_contact' => 'help@example.invalid',
+    ])->saveOrFail();
+});
+
+function createPublicDraft(TestCase $test, string $suffix, bool $reward = false, int $allocation = 1): string
+{
+    if ($reward) {
+        RewardEligibility::query()->create(['agency_code' => 'AZHR'.$suffix, 'owner_name' => 'Synthetic Reward Owner', 'position' => 'MD', 'allocation' => $allocation]);
+    }
+
+    $result = $test->postJson('/daftar/draf', [
+        'suffix' => $suffix, 'confirm_self_funded' => ! $reward,
+        'confirmed_reward' => $reward ? ['owner' => 'Synthetic Reward Owner', 'position' => 'MD', 'allocation' => $allocation] : null,
+    ])->assertCreated();
+    $cookie = $result->getCookie(DraftAccess::COOKIE);
+    expect($cookie->isHttpOnly())->toBeTrue()->and($cookie->getExpiresTime())->toBeGreaterThan(time());
+    $test->withCookie(DraftAccess::COOKIE, $cookie->getValue());
+    if (! $reward) {
+        $test->patchJson('/daftar/peserta', ['count' => 1, 'position' => 'MP', 'confirm_removal' => false])->assertOk();
+    }
+
+    return $cookie->getValue();
+}
+
+function publicSlotInput(string $trip = 'dubai'): array
+{
+    return ['name' => 'Synthetic Owner', 'trip' => $trip, 'contact' => '080000000031',
+        'nik' => '0000000000000031', 'kk_number' => '0000000000000042', 'passport_number' => '00ABC031'];
+}
+
+function uploadPublicPhoto(TestCase $test, int $slot, string $type): void
+{
+    $test->post("/daftar/dokumen/$slot/$type", ['image' => UploadedFile::fake()->image('synthetic.jpg', 300, 300)], ['Accept' => 'application/json'])->assertOk();
+}
+
+function completePublicSlot(TestCase $test, string $trip = 'dubai'): void
+{
+    $test->patchJson('/daftar/peserta/1', publicSlotInput($trip))->assertOk();
+    $test->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    foreach (['ktp', 'kk', 'passport'] as $type) {
+        uploadPublicPhoto($test, 1, $type);
+    }
+    $test->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertOk();
+}
+
+function runDocumentCheck(TripDocument $document): void
+{
+    new ScreenTripDocument((int) $document->getKey(), $document->version)->handle(new Screening);
+}
+
+test('isolates drafts and photos by persistent browser token and resumes their saved progress', function () {
+    $this->postJson('/daftar/kode', ['suffix' => '#'])->assertUnprocessable();
+    $this->postJson('/daftar/kode', ['suffix' => '000031'])->assertOk()->assertJsonPath('status', 'self_funded_confirmation');
+    $this->postJson('/daftar/draf', ['suffix' => '000031', 'confirm_self_funded' => false])->assertUnprocessable();
+    $token = createPublicDraft($this, '000031');
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'nik' => '000'])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    uploadPublicPhoto($this, 1, 'ktp');
+    $this->getJson('/daftar/status')->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+        ->assertJsonPath('draft.code', 'AZHR000031')->assertJsonPath('draft.participants.0.data.nik', '000')
+        ->assertJsonMissingPath('draft.participants.0.documents.ktp.object_key');
+    $this->get('/daftar/dokumen/1/ktp')->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+    $this->get('/storage/'.TripDocument::query()->sole()->object_key)->assertNotFound();
+    $this->withCookie(DraftAccess::COOKIE, str_repeat('x', 64))->get('/daftar/dokumen/1/ktp')->assertNotFound();
+    $this->getJson('/daftar/status')->assertJsonPath('draft', null);
+    $this->withCookie(DraftAccess::COOKIE, $token)->getJson('/daftar/status')->assertJsonPath('draft.participants.0.data.nik', '000');
+    $this->post('/daftar/dokumen/1/passport', ['image' => UploadedFile::fake()->createWithContent('invalid.jpg', 'not an image')], ['Accept' => 'application/json'])->assertUnprocessable();
+});
+
+test('marks the registration summary ready only after the saved participant and contact are complete', function () {
+    createPublicDraft($this, '000038');
+    $this->getJson('/daftar/status')->assertJsonPath('draft.summary_ready', false);
+    completePublicSlot($this);
+    $this->getJson('/daftar/status')->assertJsonPath('draft.summary_ready', true);
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'contact' => '12'])
+        ->assertOk()->assertJsonPath('draft.summary_ready', false);
+    $this->patchJson('/daftar/peserta/1', publicSlotInput())
+        ->assertOk()->assertJsonPath('draft.summary_ready', true);
+    $this->deleteJson('/daftar/dokumen/1/kk')->assertOk()->assertJsonPath('draft.summary_ready', false);
+});
+
+test('requires a valid Turnstile action and hostname when protection is configured', function () {
+    config(['trip.turnstile_secret_key' => 'test-server-secret', 'trip.turnstile_site_key' => 'test-site-key']);
+    Http::fake(['challenges.cloudflare.com/turnstile/v0/siteverify' => Http::sequence()
+        ->push(['success' => true, 'action' => 'draft', 'hostname' => 'localhost'])
+        ->push(['success' => true, 'action' => 'eligibility', 'hostname' => 'wrong.example.invalid'])
+        ->push(['success' => true, 'action' => 'eligibility', 'hostname' => parse_url(url('/'), PHP_URL_HOST)])]);
+
+    $this->postJson('/daftar/kode', ['suffix' => '000042'])->assertUnprocessable()->assertJsonValidationErrors('challenge');
+    $this->postJson('/daftar/kode', ['suffix' => '000042', 'challenge' => 'wrong-action'])->assertUnprocessable();
+    $this->postJson('/daftar/kode', ['suffix' => '000042', 'challenge' => 'wrong-host'])->assertUnprocessable();
+    $this->postJson('/daftar/kode', ['suffix' => '000042', 'challenge' => 'approved-test-token'])
+        ->assertOk()->assertJsonPath('status', 'self_funded_confirmation');
+    Http::assertSentCount(3);
+});
+
+test('limits eligibility lookups per address and closes production intake without mandatory settings', function () {
+    $csrf = Str::random(40);
+    $this->withSession(['_token' => $csrf])->withHeader('X-CSRF-TOKEN', $csrf);
+    app()->instance('env', 'production');
+    $this->postJson('/daftar/kode', ['suffix' => '000039'])->assertServiceUnavailable();
+    $this->postJson('/daftar/draf', ['suffix' => '000039', 'confirm_self_funded' => true])->assertServiceUnavailable();
+    app()->instance('env', 'testing');
+
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.8']);
+    for ($attempt = 0; $attempt < 15; $attempt++) {
+        $this->postJson('/daftar/kode', ['suffix' => '000039'])->assertOk();
+    }
+    $this->postJson('/daftar/kode', ['suffix' => '000039'])->assertTooManyRequests()->assertHeader('Retry-After');
+    $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.9'])->postJson('/daftar/kode', ['suffix' => '000039'])->assertOk();
+    Http::assertNothingSent();
+});
+
+test('requires consent before uploading and queues screening immediately on upload', function () {
+    createPublicDraft($this, '000032');
+    $this->patchJson('/daftar/peserta/1', publicSlotInput())->assertOk();
+    $this->post('/daftar/dokumen/1/ktp', ['image' => UploadedFile::fake()->image('synthetic.jpg', 300, 300)], ['Accept' => 'application/json'])->assertUnprocessable();
+    $this->assertDatabaseCount('documents', 0);
+    Bus::assertNotDispatched(ScreenTripDocument::class);
+
+    config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key', 'trip.openai_model' => 'gpt-6-luna']);
+    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    Bus::assertNotDispatched(ScreenTripDocument::class);
+    uploadPublicPhoto($this, 1, 'ktp');
+    $document = TripDocument::query()->sole();
+    expect($document->ai_status)->toBe('pending');
+    Bus::assertDispatched(ScreenTripDocument::class);
+    Http::fake(['api.openai.com/v1/responses' => Http::response(['output' => [['content' => [['type' => 'output_text', 'text' => '{"type":"other"}']]]]])]);
+    runDocumentCheck($document);
+    expect($document->fresh()->ai_status)->toBe('invalid');
+    Http::assertSent(fn ($request) => $request['model'] === 'gpt-6-luna' && $request['reasoning']['effort'] === 'none');
+
+    config(['trip.openai_identity_approved' => false]);
+    runDocumentCheck($document);
+    expect($document->fresh()->ai_status)->toBe('invalid');
+    config(['trip.openai_identity_approved' => true]);
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'nik' => '0000000000000032'])->assertOk();
+    runDocumentCheck($document);
+    expect($document->fresh()->ai_status)->toBe('pending');
+    config(['trip.openai_identity_approved' => false]);
+    $this->getJson('/daftar/status')->assertOk()
+        ->assertJsonPath('draft.participants.0.documents.ktp.message', 'Foto tersimpan. Anda dapat melanjutkan.');
+    runDocumentCheck($document->fresh());
+    expect($document->fresh()->ai_status)->toBe('manual_review');
+});
+
+test('moves a stalled photo to manual review without overriding known mismatches or incomplete data', function () {
+    createPublicDraft($this, '000045');
+    config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key']);
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'passport_number' => ''])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    foreach (['ktp', 'kk', 'passport'] as $type) {
+        uploadPublicPhoto($this, 1, $type);
+    }
+    $ktp = TripDocument::query()->where('type', 'ktp')->sole();
+    TripDocument::query()->where('type', 'kk')->update(['ai_status' => 'invalid', 'ai_reason' => 'identifier_mismatch']);
+
+    $this->getJson('/daftar/status')->assertOk()->assertJsonPath('draft.participants.0.documents.ktp.status', 'pending');
+    $this->travel(2)->minutes();
+
+    $this->getJson('/daftar/status')->assertOk()
+        ->assertJsonPath('draft.participants.0.documents.ktp.status', 'manual_review')
+        ->assertJsonPath('draft.participants.0.documents.ktp.message', 'Foto tersimpan. Anda dapat melanjutkan.')
+        ->assertJsonPath('draft.participants.0.documents.kk.status', 'invalid')
+        ->assertJsonPath('draft.participants.0.documents.passport.status', 'pending');
+    runDocumentCheck($ktp);
+    Http::assertNothingSent();
+});
+
+test('submits a zero cost reward exactly once and never releases bank details', function () {
+    $token = createPublicDraft($this, '000031', true);
+    completePublicSlot($this);
+    $this->getJson('/daftar/status')->assertJsonPath('draft.participants.0.documents.ktp.status', 'manual_review')
+        ->assertJsonPath('draft.participants.0.documents.ktp.message', 'Foto tersimpan. Anda dapat melanjutkan.');
+    Bus::assertNotDispatched(ScreenTripDocument::class);
+    Http::assertNothingSent();
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 0)->assertJsonPath('payment', null);
+    $legacy = new Registration;
+    $legacy->forceFill([
+        'reference' => 'AMG-AAAAAA', 'agency_code' => 'AZHR000099', 'submission_token_digest' => str_repeat('m', 64),
+        'position' => 'MP', 'owner_name' => 'Synthetic Collision Owner', 'whatsapp_contact' => '+628000000031', 'reward_allocation' => 0,
+        'payable_total' => 0, 'quote' => ['total' => 0], 'active' => true,
+    ])->saveOrFail();
+    $attempts = 0;
+    Str::createRandomStringsUsing(function (int $length) use (&$attempts): string {
+        return $length === 6 ? (++$attempts === 1 ? 'AAAAAA' : 'BBBBBB') : substr(bin2hex(random_bytes($length)), 0, $length);
+    });
+    try {
+        $receipt = $this->postJson('/daftar/kirim', ['confirm' => true, 'signature' => $summary->json('signature')])->assertOk()
+            ->assertJsonPath('receipt.payable', false)->assertJsonPath('receipt.reference', 'AMG-BBBBBB')->json('receipt');
+    } finally {
+        Str::createRandomStringsNormally();
+    }
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt', $receipt);
+    $this->withCookie(DraftAccess::COOKIE, str_repeat('y', 64))->getJson('/daftar/status')->assertJsonPath('receipt', null);
+    $this->withCookie(DraftAccess::COOKIE, $token)->getJson('/daftar/status')->assertJsonPath('receipt', $receipt);
+    $this->assertDatabaseCount('registrations', 2);
+    $submitted = Registration::query()->where('reference', 'AMG-BBBBBB')->sole();
+    expect($submitted->bank_account)->toBeNull()
+        ->and($submitted->transfer_sender_name)->toBeNull()
+        ->and(Participant::query()->sole()->name)->toBe('Synthetic Reward Owner');
+});
+
+test('allows extra participants to be added before reward slots are complete and keeps only the reward slots by default', function () {
+    createPublicDraft($this, '000074', true, 2);
+    $this->getJson('/daftar/status')->assertJsonCount(2, 'draft.participants');
+    $this->patchJson('/daftar/peserta', ['count' => 1, 'confirm_removal' => false])->assertOk()
+        ->assertJsonCount(3, 'draft.participants')->assertJsonPath('draft.participants.2.category', 'self_funded');
+    $this->patchJson('/daftar/peserta', ['count' => 0, 'confirm_removal' => false])->assertUnprocessable();
+    $this->patchJson('/daftar/peserta', ['count' => 0, 'confirm_removal' => true])->assertOk()
+        ->assertJsonCount(2, 'draft.participants')->assertJsonPath('draft.participants.1.category', 'reward');
+});
+
+test('freezes a positive quote and recovers it once for an audited submission after closure', function () {
+    $oldToken = createPublicDraft($this, '000033');
+    completePublicSlot($this, trip: 'dubai_umrah');
+    TripDocument::query()->each(runDocumentCheck(...));
+    $summary = $this->getJson('/daftar/ringkasan')->assertJsonPath('payment', null)->assertJsonPath('quote.total', 34000000);
+    $locked = $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk()->assertJsonPath('payment.account', '00000023');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
+    config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key', 'trip.openai_model' => 'synthetic-model']);
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $proof = TripDocument::query()->where('type', 'transfer_proof')->sole();
+    Http::fake(['api.openai.com/v1/responses' => Http::response(['output' => [['content' => [['type' => 'output_text', 'text' => '{"type":"transfer_proof","amount":25000000,"account":"00000023"}']]]]])]);
+    runDocumentCheck($proof);
+    expect($proof->fresh()->ai_status)->toBe('invalid');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
+    config(['trip.openai_identity_approved' => false]);
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    expect($proof->fresh()->ai_status)->toBe('manual_review');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable()->assertJsonValidationErrors('transfer_sender_name');
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => '  Rekening Simulasi  '])
+        ->assertOk()->assertJsonPath('draft.transfer_sender_name', 'Rekening Simulasi');
+    $this->getJson('/daftar/status')->assertOk()->assertJsonPath('draft.transfer_sender_name', 'Rekening Simulasi');
+    expect(DB::table('registration_drafts')->value('transfer_sender_name'))->not->toBe('Rekening Simulasi');
+
+    ProgramSetting::query()->findOrFail(1)->forceFill(['closes_at' => now()->subMinute(), 'bank_account' => '00000099', 'umrah_extension_price' => 36000000])->saveOrFail();
+    $this->getJson('/daftar/ringkasan')->assertJsonPath('payment.account', '00000023')->assertJsonPath('quote.total', 34000000)->assertJsonPath('can_submit', false);
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertConflict();
+    $draft = RegistrationDraft::query()->sole();
+    expect($draft->payment_reference)->toBe($locked->json('payment.reference'));
+    expect($draft->payment_reference)->toMatch('/\AD-[A-Z0-9]{6}\z/');
+    $admin = Admin::query()->create(['phone' => '+10000000000', 'password' => 'SyntheticPassword123!']);
+    $this->actingAs($admin, 'admin')->post(route('admin.payment-drafts.grant', $draft), ['verified' => true, 'reason' => 'Synthetic recovery', 'exception' => true])->assertRedirect();
+    $link = $this->get(route('admin.payment-drafts.index'))->inertiaProps('recovery');
+    $recovery = parse_url($link, PHP_URL_FRAGMENT);
+    $switch = $this->withCookie(DraftAccess::COOKIE, str_repeat('z', 64))->postJson('/daftar/pulihkan', ['confirm' => true, 'token' => $recovery])->assertOk();
+    $this->postJson('/daftar/pulihkan', ['confirm' => true, 'token' => $recovery])->assertGone();
+    $this->withCookie(DraftAccess::COOKIE, $oldToken)->getJson('/daftar/status')->assertJsonPath('draft', null);
+    $this->withCookie(DraftAccess::COOKIE, $switch->getCookie(DraftAccess::COOKIE)->getValue())
+        ->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.payable', true);
+    $this->assertDatabaseHas('audit_events', ['action' => 'payment_draft.recovery_used']);
+    $this->assertDatabaseHas('audit_events', ['action' => 'payment_draft.exception_used']);
+
+    $registration = Registration::query()->sole();
+    expect($registration->transfer_sender_name)->toBe('Rekening Simulasi');
+    expect(DB::table('registrations')->value('transfer_sender_name'))->not->toBe('Rekening Simulasi');
+    $this->get(route('admin.registrations.show', $registration->reference))->assertOk()->assertInertia(fn ($page) => $page
+        ->where('entry.transfer_sender_name', 'Rekening Simulasi')->where('proof.id', $proof->getKey())->missing('receipt'));
+    $this->get(route('admin.registrations.document', [$registration->reference, $proof->getKey()]))->assertOk();
+    $this->putJson('/admin/pendaftaran/'.$registration->reference.'/pencocokan', [])->assertNotFound();
+    $this->get(route('admin.dashboard'))->assertOk()->assertInertia(fn ($page) => $page->where('totals.reported', 34000000)->missing('totals.matched'));
+    $this->get(route('admin.registrations.index', ['search' => 'Synthetic Owner', 'state' => 'active', 'payment' => 'with_proof']))
+        ->assertOk()->assertInertia(fn ($page) => $page->has('page.data', 1));
+
+    $ktp = TripDocument::query()->where('type', 'ktp')->sole();
+    $this->put(route('admin.registrations.checklist', [$registration->reference, $ktp->getKey()]), ['version' => $ktp->version, 'checked' => true])->assertNotFound();
+    $this->put(route('admin.registrations.checklist', [$registration->reference, $proof->getKey()]), ['version' => $proof->fresh()->version, 'checked' => true])->assertRedirect();
+    $this->assertDatabaseHas('document_reviews', ['document_id' => $proof->getKey(), 'checked' => true]);
+    $this->get(route('admin.registrations.show', $registration->reference))->assertInertia(fn ($page) => $page
+        ->missing('participants.0.documents.0.review')->missing('participants.0.documents.0.status')->where('proof.review.checked', true));
+    $this->patch(route('admin.registrations.identity', [$registration->reference, 1]), [
+        ...publicSlotInput(), 'nik' => '0000000000000038', 'rerun' => false, 'reason' => 'Synthetic correction',
+    ])->assertRedirect();
+    $this->assertDatabaseMissing('document_reviews', ['document_id' => $ktp->getKey()]);
+    expect($ktp->fresh()->ai_status)->toBe('manual_review');
+
+    $this->post(route('admin.registrations.cancel', $registration->reference), ['reason' => 'Synthetic cancellation', 'confirm' => true])->assertRedirect();
+    expect($registration->fresh()->active)->toBeFalse()->and($registration->fresh()->cancellation_reason)->toBe('Synthetic cancellation');
+    $this->get(route('admin.dashboard'))->assertOk()->assertInertia(fn ($page) => $page->where('totals.reported', 0));
+});
+
+test('exports bookings and participant photos through authenticated application links', function () {
+    createPublicDraft($this, '000034');
+    completePublicSlot($this);
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'name' => '=1+1'])->assertOk();
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk();
+    $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Rekening Simulasi'])->assertOk();
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk();
+    $paid = Registration::query()->sole();
+    $proof = TripDocument::query()->where('type', 'transfer_proof')->sole();
+    $identity = TripDocument::query()->whereNotNull('participant_id')->get()->keyBy('type');
+
+    createPublicDraft($this, '000035', reward: true);
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'nik' => '0000000000000035', 'passport_number' => '00ABC035'])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    foreach (['ktp', 'kk', 'passport'] as $type) {
+        uploadPublicPhoto($this, 1, $type);
+    }
+    $this->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertOk();
+    $freeSummary = $this->getJson('/daftar/ringkasan')->assertJsonPath('quote.total', 0);
+    $this->postJson('/daftar/kirim', ['confirm' => true, 'signature' => $freeSummary->json('signature')])->assertOk();
+    $free = Registration::query()->latest('id')->firstOrFail();
+
+    $exportUrl = route('admin.registrations.export');
+    $proofUrl = route('admin.registrations.document', [$paid->reference, $proof->getKey()]);
+    $this->get($exportUrl)->assertRedirect(route('admin.login'));
+    $this->get($proofUrl)->assertRedirect(route('admin.login'));
+    $admin = Admin::query()->create(['phone' => '+10000000000', 'password' => 'SyntheticPassword123!']);
+    $this->actingAs($admin, 'admin')->get($proofUrl)->assertOk();
+    $this->get(route('admin.registrations.document', [$free->reference, $proof->getKey()]))->assertNotFound();
+
+    $file = tempnam(sys_get_temp_dir(), 'trip-export-test-');
+    try {
+        $response = $this->get($exportUrl)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        file_put_contents($file, $response->streamedContent());
+        $workbook = (new Xlsx)->load($file);
+        try {
+            expect($workbook->getSheetNames())->toBe(['Pendaftaran', 'Peserta']);
+            $orders = $workbook->getSheet(0);
+            $people = $workbook->getSheet(1);
+            expect($orders->getCell('B2')->getValue())->toBe('AZHR000034')
+                ->and($orders->getCell('C2')->getValue())->toBe('=1+1')
+                ->and($orders->getCell('C2')->getDataType())->toBe(DataType::TYPE_STRING)
+                ->and($orders->getCell('F2')->getValue())->toBe(25000000)
+                ->and($orders->getCell('F3')->getValue())->toBe(0)
+                ->and($orders->getCell('G2')->getValue())->toBe('00000023')
+                ->and($orders->getCell('H2')->getValue())->toBe('Rekening Simulasi')
+                ->and($orders->getCell('I2')->getHyperlink()->getUrl())->toBe($proofUrl)
+                ->and($orders->getCell('I3')->getValue())->toBeNull()
+                ->and($people->getCell('F2')->getValue())->toBe('0000000000000031')
+                ->and($people->getCell('G2')->getValue())->toBe('0000000000000042');
+            foreach (['L2' => 'ktp', 'M2' => 'kk', 'N2' => 'passport'] as $cell => $type) {
+                expect($people->getCell($cell)->getHyperlink()->getUrl())
+                    ->toBe(route('admin.registrations.document', [$paid->reference, $identity[$type]->getKey()]));
+            }
+        } finally {
+            $workbook->disconnectWorksheets();
+        }
+
+        $filters = ['payment' => 'with_proof'];
+        $this->get(route('admin.registrations.index', $filters))->assertInertia(fn ($page) => $page
+            ->has('page.data', 1)->where('export_url', route('admin.registrations.export', $filters, absolute: false)));
+        $filtered = $this->get(route('admin.registrations.export', $filters))->assertOk();
+        file_put_contents($file, $filtered->streamedContent());
+        $workbook = (new Xlsx)->load($file);
+        expect($workbook->getSheet(0)->getHighestDataRow())->toBe(2)->and($workbook->getSheet(1)->getHighestDataRow())->toBe(2);
+        $workbook->disconnectWorksheets();
+    } finally {
+        unlink($file);
+    }
+
+    $this->assertDatabaseHas('audit_events', ['admin_id' => $admin->getKey(), 'action' => 'registrations.exported']);
+});
+
+test('preserves local photos when switching to R2 and cleans up each disk independently', function () {
+    Storage::fake('s3');
+    createPublicDraft($this, '000036');
+    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    uploadPublicPhoto($this, 1, 'ktp');
+    config(['trip.document_disk' => 's3']);
+    uploadPublicPhoto($this, 1, 'kk');
+
+    $local = TripDocument::query()->where('type', 'ktp')->sole()->object_key;
+    $remote = TripDocument::query()->where('type', 'kk')->sole()->object_key;
+    Storage::disk('local')->assertExists($local)->assertMissing($remote);
+    Storage::disk('s3')->assertExists($remote)->assertMissing($local);
+    $this->get('/daftar/dokumen/1/ktp')->assertOk();
+    $this->get('/daftar/dokumen/1/kk')->assertOk();
+
+    RegistrationDraft::query()->sole()->forceFill(['expires_at' => now()->subHour()])->saveOrFail();
+    DB::table('trip_storage_objects')->update(['created_at' => now()->subHours(3)]);
+    $this->artisan('trip:prune-drafts')->assertSuccessful();
+    Storage::disk('local')->assertMissing($local);
+    Storage::disk('s3')->assertMissing($remote);
+});
+
+test('prunes expired ordinary drafts and orphan objects while retaining protected payment drafts', function () {
+    createPublicDraft($this, '000031');
+    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    uploadPublicPhoto($this, 1, 'ktp');
+    $draft = RegistrationDraft::query()->sole();
+    $doc = TripDocument::query()->sole();
+    $draft->forceFill(['expires_at' => now()->subHour()])->saveOrFail();
+    DB::table('trip_storage_objects')->update(['created_at' => now()->subHours(3)]);
+    $old = new RegistrationDraft;
+    $old->forceFill([
+        'agency_code' => 'AZHR000099', 'token_digest' => str_repeat('f', 64), 'expires_at' => now()->subHour(),
+        'payment_locked_at' => now()->subDay(), 'locked_quote' => ['total' => 25000000], 'locked_bank_account' => '00000842',
+    ])->saveOrFail();
+
+    $this->artisan('trip:prune-drafts')->assertSuccessful();
+    $this->assertDatabaseMissing('registration_drafts', ['id' => $draft->getKey()]);
+    $this->assertDatabaseHas('registration_drafts', ['id' => $old->getKey()]);
+    Storage::disk('local')->assertMissing($doc->object_key);
+});
