@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Registration;
 use App\Domain\Registration\DraftAccess;
 use App\Domain\Registration\DraftEditor;
 use App\Domain\Registration\Eligibility;
+use App\Domain\Registration\Gender;
 use App\Domain\Registration\Position;
 use App\Domain\Registration\ProgramRules;
 use App\Domain\Registration\Screening;
@@ -24,6 +25,7 @@ final class DraftController
     public function state(Request $request): JsonResponse
     {
         $settings = ProgramSetting::query()->findOrFail(1);
+        $pricing = $settings->pricing();
         $draft = DraftAccess::current($request);
         $digest = DraftAccess::digest($request);
         $submitted = $draft === null && $digest !== null ? Registration::query()->where('submission_token_digest', $digest)->first() : null;
@@ -34,7 +36,10 @@ final class DraftController
             'limit' => ProgramRules::limit(),
             'privacy' => config('trip.privacy_url') ?: '/daftar/privasi',
             'site_key' => config('trip.turnstile_site_key'),
-            'prices' => ['dubai' => $settings->dubai_price, 'dubai_umrah' => $settings->umrah_extension_price, 'subsidy' => $settings->reward_subsidy],
+            'prices' => [
+                'reward' => ['dubai' => $pricing->payable(Trip::Dubai, true), 'dubai_umrah' => $pricing->payable(Trip::DubaiUmrah, true)],
+                'self_funded' => ['dubai' => $pricing->payable(Trip::Dubai, false), 'dubai_umrah' => $pricing->payable(Trip::DubaiUmrah, false)],
+            ],
             'draft' => $draft === null ? null : DraftEditor::state($draft),
             'receipt' => $submitted === null ? null : CheckoutController::receipt($submitted),
         ]);
@@ -137,8 +142,9 @@ final class DraftController
             'nik' => ['nullable', 'string', 'max:16'],
             'kk_number' => ['nullable', 'string', 'max:16'],
             'passport_number' => ['nullable', 'string', 'max:32'],
+            'gender' => ['nullable', Rule::enum(Gender::class)],
             'contact' => ['nullable', 'string', 'max:32'],
-        ]);
+        ], ['gender.enum' => 'Pilih jenis kelamin peserta.']);
 
         return $this->change($request, function (RegistrationDraft $draft) use ($slot, $data): void {
             $participant = DraftEditor::slots($draft)->where('slot', $slot)->firstOrFail();
@@ -153,6 +159,7 @@ final class DraftController
                 'nik' => $data['nik'] ?? '',
                 'kk_number' => $data['kk_number'] ?? '',
                 'passport_number' => $data['passport_number'] ?? '',
+                'gender' => $data['gender'] ?? ($old['gender'] ?? ''),
             ];
 
             $participant->forceFill(['trip' => $trip, 'draft_input' => $input])->saveOrFail();

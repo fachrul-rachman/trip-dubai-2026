@@ -17,6 +17,8 @@ import {
     money,
     trip,
 } from '@/admin/operations';
+import { genderLabels } from '@/registration/gender';
+import type { Gender } from '@/registration/gender';
 
 type Doc = {
     id: number;
@@ -34,6 +36,7 @@ type Person = {
     nik: string;
     kk_number: string;
     passport_number: string;
+    gender: Gender | null;
     documents: Doc[];
 };
 type Entry = {
@@ -285,6 +288,7 @@ function Identity({
         nik: person.nik,
         kk_number: person.kk_number,
         passport_number: person.passport_number,
+        gender: person.gender ?? '',
         reason: '',
         rerun: false,
     });
@@ -305,6 +309,14 @@ function Identity({
                         </dd>
                     </div>
                 ))}
+                <div>
+                    <dt className="text-sm text-slate-700">Jenis kelamin</dt>
+                    <dd className="font-medium">
+                        {person.gender
+                            ? genderLabels[person.gender]
+                            : 'Belum diisi'}
+                    </dd>
+                </div>
             </dl>
             {active && (
                 <details className="border-t border-slate-200 pt-3">
@@ -339,6 +351,30 @@ function Identity({
                                 />
                             </label>
                         ))}
+                        <label className="admin-label">
+                            Jenis kelamin
+                            <select
+                                className="admin-input mt-2"
+                                value={form.data.gender}
+                                onChange={(event) =>
+                                    form.setData(
+                                        'gender',
+                                        event.target.value as Gender,
+                                    )
+                                }
+                            >
+                                <option value="" disabled>
+                                    Pilih jenis kelamin
+                                </option>
+                                {Object.entries(genderLabels).map(
+                                    ([value, label]) => (
+                                        <option value={value} key={value}>
+                                            {label}
+                                        </option>
+                                    ),
+                                )}
+                            </select>
+                        </label>
                         <label className="admin-label">
                             Alasan koreksi
                             <input

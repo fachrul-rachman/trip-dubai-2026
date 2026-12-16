@@ -25,14 +25,14 @@ final class DraftEditor
     /** @return array<string, string> */
     public static function data(Participant $participant): array
     {
-        return $participant->draft_input ?? ['name' => '', 'nik' => '', 'kk_number' => '', 'passport_number' => ''];
+        return [...['name' => '', 'nik' => '', 'kk_number' => '', 'passport_number' => '', 'gender' => ''], ...($participant->draft_input ?? [])];
     }
 
-    /** @return array{name: string, nik: string, kk_number: string, passport_number: string}|null */
+    /** @return array{name: string, nik: string, kk_number: string, passport_number: string, gender: string}|null */
     public static function identity(Participant $participant): ?array
     {
         $data = self::data($participant);
-        if (($data['name'] ?? '') === '') {
+        if ($data['name'] === '' || Gender::tryFrom($data['gender']) === null) {
             return null;
         }
 
@@ -42,6 +42,7 @@ final class DraftEditor
                 'nik' => Identity::civilNumber($data['nik'] ?? ''),
                 'kk_number' => Identity::civilNumber($data['kk_number'] ?? ''),
                 'passport_number' => Identity::passport($data['passport_number'] ?? ''),
+                'gender' => $data['gender'],
             ];
         } catch (InvalidArgumentException) {
             return null;

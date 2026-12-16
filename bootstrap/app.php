@@ -24,7 +24,7 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->dontFlash(['nik', 'kk_number', 'passport_number', 'name', 'phone', 'bank_account', 'transfer_sender_name', 'contact', 'token', 'challenge', 'preview_token']);
+        $exceptions->dontFlash(['nik', 'kk_number', 'passport_number', 'gender', 'name', 'phone', 'bank_account', 'transfer_sender_name', 'contact', 'token', 'challenge', 'preview_token']);
         $exceptions->report(function (QueryException $exception): bool {
             Log::error('A database operation failed.', ['sqlstate' => (string) $exception->getCode()]);
 

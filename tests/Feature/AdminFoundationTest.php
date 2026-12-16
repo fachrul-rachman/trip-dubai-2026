@@ -98,15 +98,15 @@ test('saves audited Jakarta settings and keeps the existing payment snapshot', f
         'closes_at' => '2027-01-02T09:00',
         'dubai_price' => '26000000',
         'umrah_extension_price' => '35000000',
-        'reward_subsidy' => '26000000',
+        'reward_umrah_price' => '11000000',
         'bank_name' => 'Synthetic Bank',
         'bank_account' => '000123456',
         'bank_holder' => 'Synthetic Account',
         'support_contact' => 'help@example.invalid',
     ];
 
-    $this->put(route('admin.settings.update'), [...$settings, 'reward_subsidy' => '100'])
-        ->assertSessionHasErrors('reward_subsidy');
+    $this->put(route('admin.settings.update'), [...$settings, 'reward_umrah_price' => '36000000'])
+        ->assertSessionHasErrors('reward_umrah_price');
     $this->assertDatabaseCount('audit_events', 0);
 
     $this->put(route('admin.settings.update'), $settings)->assertRedirect(route('admin.settings.edit'));
@@ -116,6 +116,8 @@ test('saves audited Jakarta settings and keeps the existing payment snapshot', f
         ->and(DB::table('registration_drafts')->where('id', $draft)->value('locked_bank_account'))->toBe('synthetic-snapshot');
     $this->get(route('admin.settings.edit'))->assertInertia(fn (Assert $page) => $page->component('admin/settings')
         ->where('settings.opens_at', '2027-01-01T09:00'));
+    $this->getJson('/daftar/status')->assertJsonPath('prices.reward', ['dubai' => 0, 'dubai_umrah' => 11000000])
+        ->assertJsonPath('prices.self_funded', ['dubai' => 26000000, 'dubai_umrah' => 35000000]);
     $this->assertDatabaseHas('audit_events', ['action' => 'program_settings.updated']);
     expect(DB::table('audit_events')->value('details'))->not->toContain('000123456');
 });

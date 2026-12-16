@@ -60,7 +60,7 @@ function createPublicDraft(TestCase $test, string $suffix, bool $reward = false,
 function publicSlotInput(string $trip = 'dubai'): array
 {
     return ['name' => 'Synthetic Owner', 'trip' => $trip, 'contact' => '080000000031',
-        'nik' => '0000000000000031', 'kk_number' => '0000000000000042', 'passport_number' => '00ABC031'];
+        'nik' => '0000000000000031', 'kk_number' => '0000000000000042', 'passport_number' => '00ABC031', 'gender' => 'female'];
 }
 
 function uploadPublicPhoto(TestCase $test, int $slot, string $type): void
@@ -250,7 +250,7 @@ test('freezes a positive quote and recovers it once for an audited submission af
     $oldToken = createPublicDraft($this, '000033');
     completePublicSlot($this, trip: 'dubai_umrah');
     TripDocument::query()->each(runDocumentCheck(...));
-    $summary = $this->getJson('/daftar/ringkasan')->assertJsonPath('payment', null)->assertJsonPath('quote.total', 34000000);
+    $summary = $this->getJson('/daftar/ringkasan')->assertJsonPath('payment', null)->assertJsonPath('quote.total', 35500000);
     $locked = $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk()->assertJsonPath('payment.account', '00000023');
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
     config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key', 'trip.openai_model' => 'synthetic-model']);
@@ -269,8 +269,17 @@ test('freezes a positive quote and recovers it once for an audited submission af
     $this->getJson('/daftar/status')->assertOk()->assertJsonPath('draft.transfer_sender_name', 'Rekening Simulasi');
     expect(DB::table('registration_drafts')->value('transfer_sender_name'))->not->toBe('Rekening Simulasi');
 
+    $participant = Participant::query()->sole();
+    $legacyInput = $participant->draft_input;
+    unset($legacyInput['gender']);
+    $participant->forceFill(['draft_input' => $legacyInput])->saveOrFail();
+    $this->getJson('/daftar/status')->assertJsonPath('draft.participants.0.data.gender', '');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput('dubai_umrah'), 'gender' => 'male'])
+        ->assertOk()->assertJsonPath('draft.participants.0.data.gender', 'male');
+
     ProgramSetting::query()->findOrFail(1)->forceFill(['closes_at' => now()->subMinute(), 'bank_account' => '00000099', 'umrah_extension_price' => 36000000])->saveOrFail();
-    $this->getJson('/daftar/ringkasan')->assertJsonPath('payment.account', '00000023')->assertJsonPath('quote.total', 34000000)->assertJsonPath('can_submit', false);
+    $this->getJson('/daftar/ringkasan')->assertJsonPath('payment.account', '00000023')->assertJsonPath('quote.total', 35500000)->assertJsonPath('can_submit', false);
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertConflict();
     $draft = RegistrationDraft::query()->sole();
     expect($draft->payment_reference)->toBe($locked->json('payment.reference'));
@@ -288,13 +297,16 @@ test('freezes a positive quote and recovers it once for an audited submission af
     $this->assertDatabaseHas('audit_events', ['action' => 'payment_draft.exception_used']);
 
     $registration = Registration::query()->sole();
+    expect(Participant::query()->sole()->gender)->toBe('male')
+        ->and(DB::table('participants')->value('gender'))->not->toBe('male');
     expect($registration->transfer_sender_name)->toBe('Rekening Simulasi');
     expect(DB::table('registrations')->value('transfer_sender_name'))->not->toBe('Rekening Simulasi');
     $this->get(route('admin.registrations.show', $registration->reference))->assertOk()->assertInertia(fn ($page) => $page
-        ->where('entry.transfer_sender_name', 'Rekening Simulasi')->where('proof.id', $proof->getKey())->missing('receipt'));
+        ->where('entry.transfer_sender_name', 'Rekening Simulasi')->where('participants.0.gender', 'male')
+        ->where('proof.id', $proof->getKey())->missing('receipt'));
     $this->get(route('admin.registrations.document', [$registration->reference, $proof->getKey()]))->assertOk();
     $this->putJson('/admin/pendaftaran/'.$registration->reference.'/pencocokan', [])->assertNotFound();
-    $this->get(route('admin.dashboard'))->assertOk()->assertInertia(fn ($page) => $page->where('totals.reported', 34000000)->missing('totals.matched'));
+    $this->get(route('admin.dashboard'))->assertOk()->assertInertia(fn ($page) => $page->where('totals.reported', 35500000)->missing('totals.matched'));
     $this->get(route('admin.registrations.index', ['search' => 'Synthetic Owner', 'state' => 'active', 'payment' => 'with_proof']))
         ->assertOk()->assertInertia(fn ($page) => $page->has('page.data', 1));
 
@@ -359,14 +371,15 @@ test('exports bookings and participant photos through authenticated application 
             expect($orders->getCell('B2')->getValue())->toBe('AZHR000034')
                 ->and($orders->getCell('C2')->getValue())->toBe('=1+1')
                 ->and($orders->getCell('C2')->getDataType())->toBe(DataType::TYPE_STRING)
-                ->and($orders->getCell('F2')->getValue())->toBe(25000000)
+                ->and($orders->getCell('F2')->getValue())->toBe(25750000)
                 ->and($orders->getCell('F3')->getValue())->toBe(0)
                 ->and($orders->getCell('G2')->getValue())->toBe('00000023')
                 ->and($orders->getCell('H2')->getValue())->toBe('Rekening Simulasi')
                 ->and($orders->getCell('I2')->getHyperlink()->getUrl())->toBe($proofUrl)
                 ->and($orders->getCell('I3')->getValue())->toBeNull()
                 ->and($people->getCell('F2')->getValue())->toBe('0000000000000031')
-                ->and($people->getCell('G2')->getValue())->toBe('0000000000000042');
+                ->and($people->getCell('G2')->getValue())->toBe('0000000000000042')
+                ->and($people->getCell('O2')->getValue())->toBe('Perempuan');
             foreach (['L2' => 'ktp', 'M2' => 'kk', 'N2' => 'passport'] as $cell => $type) {
                 expect($people->getCell($cell)->getHyperlink()->getUrl())
                     ->toBe(route('admin.registrations.document', [$paid->reference, $identity[$type]->getKey()]));

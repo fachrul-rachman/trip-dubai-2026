@@ -3,16 +3,13 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Domain\Admin\AdminAudit;
-use App\Domain\Registration\Pricing;
 use App\Models\ProgramSetting;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
-use InvalidArgumentException;
 
 final class SettingsController
 {
@@ -30,7 +27,7 @@ final class SettingsController
                 'closes_at' => $settings->closes_at?->setTimezone(self::TIMEZONE)->format(self::FORM_DATE),
                 'dubai_price' => (string) $settings->dubai_price,
                 'umrah_extension_price' => (string) $settings->umrah_extension_price,
-                'reward_subsidy' => (string) $settings->reward_subsidy,
+                'reward_umrah_price' => (string) $settings->reward_umrah_price,
                 'bank_name' => $settings->bank_name,
                 'bank_account' => $settings->bank_account,
                 'bank_holder' => $settings->bank_holder,
@@ -46,8 +43,8 @@ final class SettingsController
             'opens_at' => ['nullable', 'required_with:closes_at', 'date_format:'.self::FORM_DATE],
             'closes_at' => ['nullable', 'required_with:opens_at', 'date_format:'.self::FORM_DATE, 'after:opens_at'],
             'dubai_price' => ['required', 'integer', 'min:0'],
-            'umrah_extension_price' => ['required', 'integer', 'min:0'],
-            'reward_subsidy' => ['required', 'integer', 'min:0'],
+            'umrah_extension_price' => ['required', 'integer', 'min:0', 'gte:dubai_price'],
+            'reward_umrah_price' => ['required', 'integer', 'min:0', 'lte:umrah_extension_price'],
             'bank_name' => ['required', 'string', 'max:100'],
             'bank_account' => ['required', 'string', 'regex:/\A[0-9]{1,32}\z/'],
             'bank_holder' => ['required', 'string', 'max:150'],
@@ -58,20 +55,14 @@ final class SettingsController
             'closes_at.*' => 'Isi tanggal dan waktu tutup pendaftaran dengan benar.',
             'dubai_price.*' => 'Isi harga Dubai dengan angka rupiah utuh.',
             'umrah_extension_price.*' => 'Isi harga Dubai + Umroh dengan angka rupiah utuh.',
-            'reward_subsidy.*' => 'Isi subsidi reward dengan angka rupiah utuh.',
+            'umrah_extension_price.gte' => 'Harga Dubai + Umroh mandiri minimal sama dengan harga Dubai mandiri.',
+            'reward_umrah_price.*' => 'Isi harga Dubai + Umroh reward dengan angka rupiah utuh.',
+            'reward_umrah_price.lte' => 'Harga Dubai + Umroh reward tidak boleh melebihi harga mandiri.',
             'bank_name.*' => 'Isi nama bank, maksimal 100 karakter.',
             'bank_account.*' => 'Isi nomor rekening dengan angka saja, maksimal 32 digit.',
             'bank_holder.*' => 'Isi nama pemilik rekening, maksimal 150 karakter.',
             'support_contact.*' => 'Isi kontak bantuan, maksimal 150 karakter.',
         ]);
-
-        try {
-            new Pricing((int) $data['dubai_price'], (int) $data['umrah_extension_price'], (int) $data['reward_subsidy']);
-        } catch (InvalidArgumentException) {
-            throw ValidationException::withMessages([
-                'reward_subsidy' => 'Subsidi reward harus sama dengan harga Dubai dan harga Dubai + Umroh minimal sama dengan harga Dubai.',
-            ]);
-        }
 
         $adminId = (int) $request->user('admin')?->getAuthIdentifier();
 
@@ -87,7 +78,7 @@ final class SettingsController
                 unset($data['bank_account']);
             }
 
-            $settings->forceFill($data);
+            $settings->forceFill([...$data, 'reward_subsidy' => (int) $data['dubai_price']]);
             $changed = array_keys($settings->getDirty());
 
             if ($changed !== []) {

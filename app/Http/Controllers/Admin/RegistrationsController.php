@@ -6,6 +6,7 @@ use App\Domain\Admin\AdminAudit;
 use App\Domain\Admin\RegistrationExport;
 use App\Domain\Admin\RegistrationQueries;
 use App\Domain\Registration\DocumentStorage;
+use App\Domain\Registration\Gender;
 use App\Domain\Registration\Identity;
 use App\Domain\Registration\Position;
 use App\Domain\Registration\Screening;
@@ -77,7 +78,7 @@ final class RegistrationsController
         $participants = RegistrationQueries::participants($registration)->get()->map(fn (Participant $participant) => [
             'slot' => $participant->slot, 'category' => $participant->category, 'trip' => $participant->trip?->value,
             'name' => $participant->name, 'nik' => $participant->nik, 'kk_number' => $participant->kk_number,
-            'passport_number' => $participant->passport_number,
+            'passport_number' => $participant->passport_number, 'gender' => $participant->gender,
             'documents' => $docs->where('participant_id', $participant->getKey())->map(fn (TripDocument $document) => [
                 'id' => $document->getKey(), 'type' => $document->type, 'version' => $document->version,
             ])->values(),
@@ -106,7 +107,7 @@ final class RegistrationsController
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'], 'nik' => ['required', 'digits:16'], 'kk_number' => ['required', 'digits:16'],
             'passport_number' => ['required', 'string', 'max:32'], 'reason' => ['required', 'string', 'max:500'],
-            'rerun' => ['required', 'boolean'],
+            'gender' => ['nullable', Rule::enum(Gender::class)], 'rerun' => ['required', 'boolean'],
         ], ['nik.*' => 'NIK harus terdiri dari 16 digit.', 'kk_number.*' => 'Nomor KK harus terdiri dari 16 digit.', 'reason.*' => 'Isi alasan perubahan.']);
         try {
             $data['passport_number'] = Identity::passport($data['passport_number']);
@@ -123,8 +124,8 @@ final class RegistrationsController
                 }
 
                 $fields = [];
-                foreach (['name', 'nik', 'kk_number', 'passport_number'] as $field) {
-                    if ($participant->getAttribute($field) !== $data[$field]) {
+                foreach (['name', 'nik', 'kk_number', 'passport_number', 'gender'] as $field) {
+                    if (isset($data[$field]) && $participant->getAttribute($field) !== $data[$field]) {
                         $fields[] = $field;
                         $participant->setAttribute($field, $data[$field]);
                     }

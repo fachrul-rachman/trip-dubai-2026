@@ -10,11 +10,19 @@ final readonly class Pricing
     public function __construct(
         private int $dubaiPrice,
         private int $umrahExtensionPrice,
-        private int $rewardSubsidy,
+        private int $rewardUmrahPrice,
     ) {
-        if ($dubaiPrice < 0 || $umrahExtensionPrice < $dubaiPrice || $rewardSubsidy !== $dubaiPrice) {
+        if ($dubaiPrice < 0 || $umrahExtensionPrice < $dubaiPrice || $rewardUmrahPrice < 0 || $rewardUmrahPrice > $umrahExtensionPrice) {
             throw new InvalidArgumentException('Invalid program prices.');
         }
+    }
+
+    public function payable(Trip $trip, bool $reward): int
+    {
+        return match ($trip) {
+            Trip::Dubai => $reward ? 0 : $this->dubaiPrice,
+            Trip::DubaiUmrah => $reward ? $this->rewardUmrahPrice : $this->umrahExtensionPrice,
+        };
     }
 
     /**
@@ -34,12 +42,9 @@ final readonly class Pricing
 
         foreach ($trips as $index => $trip) {
             $reward = $index < $rewardAllocation;
-            $fullPrice = match ($trip) {
-                Trip::Dubai => $this->dubaiPrice,
-                Trip::DubaiUmrah => $this->umrahExtensionPrice,
-            };
-            $subsidy = $reward ? $this->rewardSubsidy : 0;
-            $payable = $fullPrice - $subsidy;
+            $fullPrice = $this->payable($trip, reward: false);
+            $payable = $this->payable($trip, $reward);
+            $subsidy = $fullPrice - $payable;
 
             if ($payable > PHP_INT_MAX - $total) {
                 throw new OverflowException('The quote total exceeds the supported amount.');

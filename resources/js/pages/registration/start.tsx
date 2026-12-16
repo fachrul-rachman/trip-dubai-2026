@@ -14,6 +14,8 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import { challenge, request } from '@/registration/requests';
+import { genderLabels } from '@/registration/gender';
+import type { Gender } from '@/registration/gender';
 
 type Trip = 'dubai' | 'dubai_umrah';
 type Identity = {
@@ -21,6 +23,7 @@ type Identity = {
     nik: string;
     kk_number: string;
     passport_number: string;
+    gender: Gender | '';
 };
 type Form = Identity & { trip: Trip | null; contact: string };
 type DocumentStatus = {
@@ -57,7 +60,7 @@ type State = {
     limit: number;
     privacy: string;
     site_key: string | null;
-    prices: { dubai: number; dubai_umrah: number; subsidy: number };
+    prices: Record<Participant['category'], Record<Trip, number>>;
     draft: Draft | null;
     receipt: Receipt | null;
 };
@@ -326,6 +329,16 @@ export default function Registration() {
         request<State>('status')
             .then(setState)
             .catch((failure: unknown) => setError(message(failure)));
+
+        const refreshPrices = () => {
+            void request<State>('status')
+                .then(({ prices }) =>
+                    setState((current) => current && { ...current, prices }),
+                )
+                .catch(() => {});
+        };
+        window.addEventListener('focus', refreshPrices);
+        return () => window.removeEventListener('focus', refreshPrices);
     }, []);
 
     useEffect(() => {
@@ -344,12 +357,19 @@ export default function Registration() {
     }, [draft?.transfer_sender_name]);
 
     useEffect(() => {
-        if (draft?.step === 'summary' || draft?.step === 'payment') {
-            request<Checkout>('ringkasan')
+        if (draft?.step !== 'summary' && draft?.step !== 'payment') return;
+
+        const refreshCheckout = () => {
+            void request<Checkout>('ringkasan')
                 .then(setCheckout)
                 .catch((failure: unknown) => setError(message(failure)));
+        };
+        refreshCheckout();
+        if (draft.step === 'summary' && !draft.locked) {
+            window.addEventListener('focus', refreshCheckout);
+            return () => window.removeEventListener('focus', refreshCheckout);
         }
-    }, [draft?.step]);
+    }, [draft?.step, draft?.locked]);
 
     useEffect(() => {
         if (!hasPending) return;
@@ -650,6 +670,7 @@ export default function Registration() {
     const documentsReady = draft?.participants.every((row) =>
         types.every(({ key }) => accepted(row.documents[key])),
     );
+    const missingGender = draft?.participants.find((row) => !row.data.gender);
     const invalidDocuments = draft?.participants.some((row) =>
         types.some(({ key }) => row.documents[key]?.status === 'invalid'),
     );
@@ -1116,17 +1137,12 @@ export default function Registration() {
                                                             {tripLabels[trip]}
                                                         </strong>
                                                         {!draft.locked &&
+                                                            state &&
                                                             money(
-                                                                (state?.prices[
-                                                                    trip
-                                                                ] ?? 0) -
-                                                                    (participant.category ===
-                                                                    'reward'
-                                                                        ? (state
-                                                                              ?.prices
-                                                                              .subsidy ??
-                                                                          0)
-                                                                        : 0),
+                                                                state.prices[
+                                                                    participant
+                                                                        .category
+                                                                ][trip],
                                                             )}
                                                     </span>
                                                 </label>
@@ -1190,6 +1206,35 @@ export default function Registration() {
                                                 />
                                             </label>
                                         ))}
+                                        <label className="font-semibold">
+                                            Jenis kelamin
+                                            <select
+                                                className="admin-input mt-2"
+                                                value={form.gender}
+                                                required
+                                                onChange={(event) =>
+                                                    edit(
+                                                        'gender',
+                                                        event.target
+                                                            .value as Gender,
+                                                    )
+                                                }
+                                            >
+                                                <option value="" disabled>
+                                                    Pilih jenis kelamin
+                                                </option>
+                                                {Object.entries(
+                                                    genderLabels,
+                                                ).map(([value, label]) => (
+                                                    <option
+                                                        value={value}
+                                                        key={value}
+                                                    >
+                                                        {label}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </label>
                                         {slot === 1 && (
                                             <label className="font-semibold">
                                                 Nomor HP untuk pendaftaran
@@ -1347,6 +1392,19 @@ export default function Registration() {
                     )}
                     {draft?.step === 'summary' && (
                         <Panel title="Ringkasan peserta">
+                            {missingGender && (
+                                <button
+                                    type="button"
+                                    className="admin-button admin-secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                        void navigate(missingGender.slot)
+                                    }
+                                >
+                                    Isi jenis kelamin peserta{' '}
+                                    {missingGender.slot}
+                                </button>
+                            )}
                             {checkout && (
                                 <>
                                     <div
@@ -1497,6 +1555,7 @@ export default function Registration() {
                                     checkout.can_submit &&
                                     draft.consent &&
                                     documentsReady &&
+                                    !missingGender &&
                                     (checkout.quote.total === 0 ? (
                                         <button
                                             type="button"
@@ -1556,6 +1615,19 @@ export default function Registration() {
                     )}
                     {draft?.step === 'payment' && checkout?.payment && (
                         <Panel title="Pembayaran">
+                            {missingGender && (
+                                <button
+                                    type="button"
+                                    className="admin-button admin-secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                        void navigate(missingGender.slot)
+                                    }
+                                >
+                                    Isi jenis kelamin peserta{' '}
+                                    {missingGender.slot}
+                                </button>
+                            )}
                             <p className="text-2xl font-bold">
                                 {money(checkout.quote.total)}
                             </p>
@@ -1700,7 +1772,8 @@ export default function Registration() {
                                         !checkout.can_submit ||
                                         !senderName.trim() ||
                                         !accepted(draft.proof) ||
-                                        !documentsReady
+                                        !documentsReady ||
+                                        !!missingGender
                                     }
                                     onClick={() => void submit()}
                                 >

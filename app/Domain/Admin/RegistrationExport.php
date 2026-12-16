@@ -2,6 +2,7 @@
 
 namespace App\Domain\Admin;
 
+use App\Domain\Registration\Gender;
 use App\Domain\Registration\Trip;
 use App\Models\Participant;
 use App\Models\Registration;
@@ -33,7 +34,7 @@ final class RegistrationExport
         self::header($participants, [
             'Referensi' => 24, 'Peserta ke-' => 14, 'Nama peserta' => 30, 'Kategori' => 20, 'Perjalanan' => 20,
             'NIK' => 22, 'Nomor KK' => 22, 'Nomor paspor' => 20, 'Harga (Rp)' => 18, 'Subsidi (Rp)' => 18,
-            'Biaya peserta (Rp)' => 22, 'Foto KTP' => 16, 'Foto KK' => 16, 'Foto paspor' => 16,
+            'Biaya peserta (Rp)' => 22, 'Foto KTP' => 16, 'Foto KK' => 16, 'Foto paspor' => 16, 'Jenis kelamin' => 18,
         ]);
 
         $registrationRow = $participantRow = 2;
@@ -73,6 +74,7 @@ final class RegistrationExport
                         },
                         $person->nik, $person->kk_number, $person->passport_number,
                         $cost['full_price'] ?? null, $cost['subsidy'] ?? null, $cost['payable'] ?? null,
+                        null, null, null, Gender::tryFrom($person->gender ?? '')?->label(),
                     ]);
                     $photos = $identityPhotos->get($person->getKey());
                     foreach (['L' => 'ktp', 'M' => 'kk', 'N' => 'passport'] as $column => $type) {
@@ -84,7 +86,7 @@ final class RegistrationExport
         });
 
         $registrations->setAutoFilter('A1:K'.($registrationRow - 1));
-        $participants->setAutoFilter('A1:N'.($participantRow - 1));
+        $participants->setAutoFilter('A1:O'.($participantRow - 1));
 
         $file = tmpfile();
         if ($file === false) {

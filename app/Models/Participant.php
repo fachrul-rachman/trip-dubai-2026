@@ -19,11 +19,12 @@ use Illuminate\Support\Facades\Crypt;
  * @property string|null $nik
  * @property string|null $kk_number
  * @property string|null $passport_number
+ * @property string|null $gender
  * @property int|null $registration_draft_id
  * @property int|null $registration_id
  */
-#[Fillable(['trip', 'name', 'nik', 'kk_number', 'passport_number'])]
-#[Hidden(['name', 'nik', 'nik_index', 'kk_number', 'passport_number', 'passport_index', 'draft_input'])]
+#[Fillable(['trip', 'name', 'nik', 'kk_number', 'passport_number', 'gender'])]
+#[Hidden(['name', 'nik', 'nik_index', 'kk_number', 'passport_number', 'passport_index', 'gender', 'draft_input'])]
 final class Participant extends Model
 {
     /** @return array<string, string> */
@@ -31,6 +32,7 @@ final class Participant extends Model
     {
         return [
             'name' => 'encrypted',
+            'gender' => 'encrypted',
             'draft_input' => 'encrypted:array',
             'registration_active' => 'boolean',
             'trip' => Trip::class,

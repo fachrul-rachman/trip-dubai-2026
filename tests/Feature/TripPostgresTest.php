@@ -58,7 +58,7 @@ function tripParticipant(Registration $registration, int $slot, string $nik, str
 
 test('uses database pricing and returns public-safe eligibility outcomes', function () {
     $settings = ProgramSetting::query()->findOrFail(1);
-    expect($settings->pricing()->quote([Trip::DubaiUmrah], 1)['total'])->toBe(9_000_000);
+    expect($settings->pricing()->quote([Trip::DubaiUmrah], 1)['total'])->toBe(10_500_000);
 
     RewardEligibility::query()->create([
         'agency_code' => ' azhr0001 ',
