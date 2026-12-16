@@ -1,5 +1,6 @@
 import { useForm } from '@inertiajs/react';
 import { Save } from 'lucide-react';
+import { useState } from 'react';
 import AdminLayout from '@/admin/admin-layout';
 import { FieldError, SuccessNotice } from '@/admin/form-feedback';
 
@@ -27,19 +28,19 @@ const groups = [
             {
                 key: 'dubai_price',
                 label: 'Dubai mandiri (Rp)',
-                numeric: true,
+                rupiah: true,
                 required: true,
             },
             {
                 key: 'umrah_extension_price',
                 label: 'Dubai + Umroh mandiri (Rp)',
-                numeric: true,
+                rupiah: true,
                 required: true,
             },
             {
                 key: 'reward_umrah_price',
                 label: 'Dubai + Umroh reward (Rp)',
-                numeric: true,
+                rupiah: true,
                 required: true,
             },
         ],
@@ -64,6 +65,12 @@ const groups = [
 type SettingKey = (typeof groups)[number]['fields'][number]['key'];
 type Settings = Record<SettingKey, string | null>;
 
+function formatPrice(value: string) {
+    return /^\d+$/.test(value)
+        ? value.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
+        : value;
+}
+
 export default function SettingsPage({
     settings,
     notice,
@@ -71,6 +78,7 @@ export default function SettingsPage({
     settings: Settings;
     notice: string | null;
 }) {
+    const [editingPrice, setEditingPrice] = useState<SettingKey | null>(null);
     const form = useForm({
         opens_at: settings.opens_at ?? '',
         closes_at: settings.closes_at ?? '',
@@ -102,52 +110,88 @@ export default function SettingsPage({
                         <h2 className="text-xl font-semibold">{title}</h2>
                         <p className="mt-1 text-slate-700">{hint}</p>
                         <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                            {fields.map((field) => (
-                                <div key={field.key} className="min-w-0">
-                                    <label
-                                        htmlFor={field.key}
-                                        className="admin-label"
-                                    >
-                                        {field.label}
-                                    </label>
-                                    <input
-                                        className="admin-input"
-                                        id={field.key}
-                                        name={field.key}
-                                        type={
-                                            'type' in field
-                                                ? field.type
-                                                : 'text'
-                                        }
-                                        inputMode={
-                                            'numeric' in field && field.numeric
-                                                ? 'numeric'
-                                                : undefined
-                                        }
-                                        required={
-                                            'required' in field &&
-                                            field.required
-                                        }
-                                        value={form.data[field.key]}
-                                        onChange={(event) =>
-                                            form.setData(
-                                                field.key,
-                                                event.target.value,
-                                            )
-                                        }
-                                        aria-invalid={!!form.errors[field.key]}
-                                        aria-describedby={
-                                            form.errors[field.key]
-                                                ? `${field.key}-error`
-                                                : undefined
-                                        }
-                                    />
-                                    <FieldError
-                                        name={field.key}
-                                        message={form.errors[field.key]}
-                                    />
-                                </div>
-                            ))}
+                            {fields.map((field) => {
+                                const isPrice = 'rupiah' in field;
+                                const value = form.data[field.key];
+
+                                return (
+                                    <div key={field.key} className="min-w-0">
+                                        <label
+                                            htmlFor={field.key}
+                                            className="admin-label"
+                                        >
+                                            {field.label}
+                                        </label>
+                                        <input
+                                            className="admin-input"
+                                            id={field.key}
+                                            name={field.key}
+                                            type={
+                                                'type' in field
+                                                    ? field.type
+                                                    : 'text'
+                                            }
+                                            inputMode={
+                                                isPrice || 'numeric' in field
+                                                    ? 'numeric'
+                                                    : undefined
+                                            }
+                                            required={
+                                                'required' in field &&
+                                                field.required
+                                            }
+                                            value={
+                                                isPrice &&
+                                                editingPrice !== field.key
+                                                    ? formatPrice(value)
+                                                    : value
+                                            }
+                                            onFocus={
+                                                isPrice
+                                                    ? () =>
+                                                          setEditingPrice(
+                                                              field.key,
+                                                          )
+                                                    : undefined
+                                            }
+                                            onBlur={
+                                                isPrice
+                                                    ? () =>
+                                                          setEditingPrice(null)
+                                                    : undefined
+                                            }
+                                            onChange={(event) => {
+                                                const input =
+                                                    event.target.value;
+                                                form.setData(
+                                                    field.key,
+                                                    isPrice &&
+                                                        /^\d{1,3}(\.\d{3})+$/.test(
+                                                            input,
+                                                        )
+                                                        ? input.replaceAll(
+                                                              '.',
+                                                              '',
+                                                          )
+                                                        : input,
+                                                );
+                                            }}
+                                            aria-invalid={
+                                                !!form.errors[field.key]
+                                            }
+                                            aria-describedby={
+                                                form.errors[field.key]
+                                                    ? `${field.key}-error`
+                                                    : undefined
+                                            }
+                                        />
+                                        <FieldError
+                                            name={field.key}
+                                            message={form.errors[field.key]}
+                                        />
+                                    </div>
+                                );
+                            })}
                         </div>
                     </fieldset>
                 ))}
