@@ -2,6 +2,7 @@
 
 namespace App\Domain\Registration;
 
+use App\Domain\Admin\AdminPhone;
 use App\Models\ProgramSetting;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -24,6 +25,18 @@ final class ProgramRules
         return (int) (config('trip.participant_limit') ?: 32);
     }
 
+    public static function supportUrl(?string $contact): ?string
+    {
+        $contact = trim($contact ?? '');
+        if (preg_match('~\A(?:https?://)?wa\.me/([1-9][0-9]{7,14})/?\z~i', $contact, $matches) === 1) {
+            return 'https://wa.me/'.$matches[1];
+        }
+
+        $phone = AdminPhone::normalize($contact);
+
+        return $phone === null ? null : 'https://wa.me/'.substr($phone, 1);
+    }
+
     public static function code(string $suffix): string
     {
         $pattern = config('trip.agency_suffix') ?: '[0-9]+';
@@ -44,7 +57,7 @@ final class ProgramRules
     {
         $secret = config('trip.turnstile_secret_key');
         if (app()->isProduction() && (! $secret || ! config('trip.turnstile_site_key')
-            || ! config('trip.privacy_url') || ! config('trip.participant_limit'))) {
+            || ! config('trip.participant_limit'))) {
             abort(503, 'Pendaftaran belum dibuka. Hubungi panitia.');
         }
 

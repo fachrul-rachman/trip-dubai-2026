@@ -19,6 +19,11 @@ final class AgencyCode
 
     public static function fromSuffix(string $suffix): string
     {
-        return self::fromFullCode('AZHR'.trim($suffix, " \t\r\n"));
+        $code = trim($suffix, " \t\r\n");
+        if (strncasecmp($code, 'AZHR', 4) === 0) {
+            $code = ltrim(substr($code, 4), " \t\r\n");
+        }
+
+        return self::fromFullCode('AZHR'.$code);
     }
 }

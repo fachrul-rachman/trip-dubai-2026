@@ -33,8 +33,8 @@ final class DraftController
         return response()->json([
             'open' => ProgramRules::open($settings),
             'contact' => $settings->support_contact,
+            'contact_url' => ProgramRules::supportUrl($settings->support_contact),
             'limit' => ProgramRules::limit(),
-            'privacy' => config('trip.privacy_url') ?: '/daftar/privasi',
             'site_key' => config('trip.turnstile_site_key'),
             'prices' => [
                 'reward' => ['dubai' => $pricing->payable(Trip::Dubai, true), 'dubai_umrah' => $pricing->payable(Trip::DubaiUmrah, true)],
@@ -47,7 +47,7 @@ final class DraftController
 
     public function eligibility(Request $request, Eligibility $eligibility): JsonResponse
     {
-        $data = $request->validate(['suffix' => ['required', 'string', 'max:251']]);
+        $data = $request->validate(['suffix' => ['required', 'string', 'max:255']]);
         ProgramRules::challenge($request, 'eligibility');
         $settings = ProgramSetting::query()->findOrFail(1);
         abort_unless(ProgramRules::open($settings), 409, 'Pendaftaran sedang ditutup. Hubungi panitia.');
@@ -63,7 +63,7 @@ final class DraftController
     public function create(Request $request, Eligibility $eligibility): JsonResponse
     {
         $data = $request->validate([
-            'suffix' => ['required', 'string', 'max:251'],
+            'suffix' => ['required', 'string', 'max:255'],
             'confirm_self_funded' => ['required', 'boolean'],
             'confirmed_reward' => ['nullable', 'array:owner,position,allocation'],
         ]);

@@ -12,8 +12,10 @@ let scriptLoad: Promise<Widget> | undefined;
 export async function challenge(
     siteKey: string | null,
     action: string,
+    anchor: HTMLDivElement | null,
 ): Promise<string | null> {
     if (!siteKey) return null;
+    if (!anchor) throw new Error('Pemeriksaan keamanan tidak tersedia.');
     scriptLoad ??= new Promise((resolve, reject) => {
         const script = document.createElement('script');
         script.src =
@@ -36,8 +38,7 @@ export async function challenge(
     });
 
     const box = document.createElement('div');
-    box.className = 'fixed right-4 bottom-4 z-50';
-    document.body.append(box);
+    anchor.append(box);
 
     return new Promise((resolve, reject) => {
         let widget: string;
@@ -60,6 +61,12 @@ export async function challenge(
                 language: 'id',
                 execution: 'execute',
                 appearance: 'interaction-only',
+                size: box.clientWidth < 300 ? 'compact' : 'normal',
+                'before-interactive-callback': () => {
+                    window.requestAnimationFrame(() =>
+                        box.scrollIntoView({ block: 'nearest' }),
+                    );
+                },
                 callback: (token: string) => {
                     cleanup();
                     resolve(token);

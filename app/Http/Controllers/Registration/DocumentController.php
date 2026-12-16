@@ -23,7 +23,7 @@ final class DocumentController
         $request->validate(['image' => ['required', 'file', 'max:8192']], ['image.*' => 'Pilih foto JPEG, PNG, atau WebP dengan ukuran maksimal 8 MB.']);
         ProgramRules::challenge($request, 'upload');
         $draft = DraftAccess::current($request) ?? abort(410, DraftAccess::MISSING);
-        abort_if($draft->privacy_accepted_at === null, 422, 'Setujui pemberitahuan privasi sebelum mengunggah foto.');
+        abort_if($draft->privacy_accepted_at === null, 422, 'Setujui pemeriksaan dokumen sebelum mengunggah foto.');
         $this->target($draft, $slot, $type);
         $file = $request->file('image');
         abort_unless($file instanceof UploadedFile, 422, 'Pilih foto terlebih dahulu.');
@@ -69,9 +69,8 @@ final class DocumentController
 
     public function consent(Request $request): JsonResponse
     {
-        $request->validate(['privacy' => ['accepted'], 'authority' => ['accepted']], [
-            'privacy.accepted' => 'Baca dan setujui pemberitahuan privasi.',
-            'authority.accepted' => 'Konfirmasi bahwa Anda berwenang memberikan data peserta.',
+        $request->validate(['authority' => ['accepted']], [
+            'authority.accepted' => 'Setujui pemeriksaan dokumen dan konfirmasi bahwa Anda berwenang memberikan data peserta.',
         ]);
 
         return DB::transaction(function () use ($request): JsonResponse {

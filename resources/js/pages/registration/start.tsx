@@ -57,8 +57,8 @@ type Receipt = { reference: string; payable: boolean };
 type State = {
     open: boolean;
     contact: string | null;
+    contact_url: string | null;
     limit: number;
-    privacy: string;
     site_key: string | null;
     prices: Record<Participant['category'], Record<Trip, number>>;
     draft: Draft | null;
@@ -87,7 +87,8 @@ type Checkout = {
         name: string | null;
         holder: string | null;
         deadline: string;
-        support: string;
+        support: string | null;
+        support_url: string | null;
     } | null;
     can_submit: boolean;
 };
@@ -166,6 +167,27 @@ function Alert({
     );
 }
 
+function SupportContact({
+    contact,
+    url,
+}: {
+    contact: string;
+    url: string | null;
+}) {
+    if (!url) return contact;
+
+    return (
+        <a
+            className="admin-focus font-semibold underline"
+            href={url}
+            target="_blank"
+            rel="noreferrer"
+        >
+            {contact}
+        </a>
+    );
+}
+
 function Photo({
     slot,
     type,
@@ -180,10 +202,11 @@ function Photo({
     label: string;
     doc?: DocumentStatus | null;
     busy: boolean;
-    upload: (file: File) => Promise<void>;
+    upload: (file: File, anchor: HTMLDivElement | null) => Promise<void>;
     remove: () => void;
 }) {
     const [uploading, setUploading] = useState(false);
+    const uploadChallenge = useRef<HTMLDivElement>(null);
     const status = doc?.status;
     const waiting = status === 'pending' || status === 'processing';
     const statusText = uploading
@@ -263,8 +286,8 @@ function Photo({
                             event.target.value = '';
                             if (!file) return;
                             setUploading(true);
-                            void upload(file).finally(() =>
-                                setUploading(false),
+                            void upload(file, uploadChallenge.current).finally(
+                                () => setUploading(false),
                             );
                         }}
                     />
@@ -273,6 +296,7 @@ function Photo({
                     </span>
                 </label>
             </div>
+            <div ref={uploadChallenge} className="basis-full empty:hidden" />
         </div>
     );
 }
@@ -286,7 +310,6 @@ export default function Registration() {
     const [position, setPosition] = useState('');
     const [editCount, setEditCount] = useState(false);
     const [confirmRemoval, setConfirmRemoval] = useState(false);
-    const [privacy, setPrivacy] = useState(false);
     const [authority, setAuthority] = useState(false);
     const [confirm, setConfirm] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -296,6 +319,8 @@ export default function Registration() {
     const [form, setForm] = useState<Form | null>(null);
     const [senderName, setSenderName] = useState('');
     const errorAlert = useRef<HTMLParagraphElement>(null);
+    const codeChallenge = useRef<HTMLDivElement>(null);
+    const submitChallenge = useRef<HTMLDivElement>(null);
     const focusError = useRef(false);
     const pending = useRef<
         { slot: number; values: Form } | { senderName: string } | null
@@ -487,12 +512,21 @@ export default function Registration() {
                 slot: target,
             });
         });
-    const upload = (target: number, type: string, file: File) =>
+    const upload = (
+        target: number,
+        type: string,
+        file: File,
+        anchor: HTMLDivElement | null,
+    ) =>
         run(async () => {
             await flush();
             const data = new FormData();
             data.set('image', file);
-            const token = await challenge(state?.site_key ?? null, 'upload');
+            const token = await challenge(
+                state?.site_key ?? null,
+                'upload',
+                anchor,
+            );
             if (token) data.set('challenge', token);
             await mutate(`dokumen/${target}/${type}`, 'POST', data);
             setFeedback('Foto berhasil disimpan.');
@@ -520,6 +554,7 @@ export default function Registration() {
                     challenge: await challenge(
                         state?.site_key ?? null,
                         'submit',
+                        submitChallenge.current,
                     ),
                 },
             );
@@ -677,27 +712,6 @@ export default function Registration() {
 
     const consentPanel = (
         <div className="space-y-3 rounded-lg border border-sky-200 bg-sky-50 p-4">
-            <p className="font-semibold">Persetujuan sebelum mengunggah foto</p>
-            <label className="flex min-h-11 items-start gap-3">
-                <input
-                    type="checkbox"
-                    className="mt-1 size-5 shrink-0 accent-sky-800"
-                    checked={privacy}
-                    onChange={(event) => setPrivacy(event.target.checked)}
-                />
-                <span>
-                    Saya telah membaca{' '}
-                    <a
-                        className="text-sky-900 underline"
-                        href={state?.privacy}
-                        target="_blank"
-                        rel="noreferrer"
-                    >
-                        pemberitahuan privasi
-                    </a>{' '}
-                    dan menyetujui pemeriksaan foto dokumen.
-                </span>
-            </label>
             <label className="flex min-h-11 items-start gap-3">
                 <input
                     type="checkbox"
@@ -705,17 +719,17 @@ export default function Registration() {
                     checked={authority}
                     onChange={(event) => setAuthority(event.target.checked)}
                 />
-                Saya berwenang memberikan data seluruh peserta.
+                Saya menyetujui pemeriksaan foto dokumen dan berwenang
+                memberikan data seluruh peserta.
             </label>
             <button
                 type="button"
                 className="admin-button admin-primary"
-                disabled={busy || !privacy || !authority}
+                disabled={busy || !authority}
                 onClick={() =>
                     void run(async () => {
                         await flush();
                         await mutate('persetujuan', 'POST', {
-                            privacy,
                             authority,
                         });
                     })
@@ -765,7 +779,11 @@ export default function Registration() {
                     )}
                     {state?.contact && (
                         <p className="mt-3 text-sm wrap-anywhere text-slate-700">
-                            Butuh bantuan? {state.contact}
+                            Butuh bantuan?{' '}
+                            <SupportContact
+                                contact={state.contact}
+                                url={state.contact_url}
+                            />
                         </p>
                     )}
                 </aside>
@@ -823,16 +841,7 @@ export default function Registration() {
                                     </p>
                                     <p>
                                         Draf tersimpan selama 24 jam dan dapat
-                                        dibuka kembali di browser yang sama.{' '}
-                                        <a
-                                            className="admin-focus font-semibold text-sky-900 underline"
-                                            href={state.privacy}
-                                            target="_blank"
-                                            rel="noreferrer"
-                                        >
-                                            Baca pemberitahuan privasi
-                                        </a>
-                                        .
+                                        dibuka kembali di browser yang sama.
                                     </p>
                                 </div>
                             )}
@@ -856,6 +865,7 @@ export default function Registration() {
                                                             await challenge(
                                                                 state.site_key,
                                                                 'eligibility',
+                                                                codeChallenge.current,
                                                             ),
                                                     },
                                                 ),
@@ -878,12 +888,19 @@ export default function Registration() {
                                             className="admin-input"
                                             value={suffix}
                                             inputMode="numeric"
-                                            pattern="[0-9]+"
+                                            pattern="[0-9]{1,251}"
                                             aria-describedby="suffix-help"
-                                            maxLength={251}
+                                            maxLength={255}
                                             required
                                             onChange={(event) =>
-                                                setSuffix(event.target.value)
+                                                setSuffix(
+                                                    event.target.value
+                                                        .trim()
+                                                        .replace(
+                                                            /^AZHR\s*/i,
+                                                            '',
+                                                        ),
+                                                )
                                             }
                                         />
                                     </div>
@@ -900,6 +917,10 @@ export default function Registration() {
                                     >
                                         Periksa kode <ArrowRight size={18} />
                                     </button>
+                                    <div
+                                        ref={codeChallenge}
+                                        className="mt-3 empty:hidden"
+                                    />
                                 </form>
                             ) : (
                                 <div className="space-y-4">
@@ -980,6 +1001,7 @@ export default function Registration() {
                                                                     await challenge(
                                                                         state.site_key,
                                                                         'draft',
+                                                                        codeChallenge.current,
                                                                     ),
                                                             },
                                                         );
@@ -993,6 +1015,10 @@ export default function Registration() {
                                             </button>
                                         )}
                                     </div>
+                                    <div
+                                        ref={codeChallenge}
+                                        className="empty:hidden"
+                                    />
                                 </div>
                             )}
                         </Panel>
@@ -1274,11 +1300,15 @@ export default function Registration() {
                                                             participant
                                                                 .documents[key]
                                                         }
-                                                        upload={(file) =>
+                                                        upload={(
+                                                            file,
+                                                            anchor,
+                                                        ) =>
                                                             upload(
                                                                 slot,
                                                                 key,
                                                                 file,
+                                                                anchor,
                                                             )
                                                         }
                                                         remove={() =>
@@ -1611,6 +1641,10 @@ export default function Registration() {
                                         </button>
                                     ))}
                             </div>
+                            <div
+                                ref={submitChallenge}
+                                className="empty:hidden"
+                            />
                         </Panel>
                     )}
                     {draft?.step === 'payment' && checkout?.payment && (
@@ -1689,9 +1723,18 @@ export default function Registration() {
                             </div>
                             <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
                                 Jika sudah transfer tetapi belum bisa mengirim
-                                pendaftaran, hubungi panitia di{' '}
-                                {checkout.payment.support}. Jangan transfer
-                                kembali.
+                                pendaftaran, hubungi panitia
+                                {checkout.payment.support && (
+                                    <>
+                                        {' '}
+                                        di{' '}
+                                        <SupportContact
+                                            contact={checkout.payment.support}
+                                            url={checkout.payment.support_url}
+                                        />
+                                    </>
+                                )}
+                                . Jangan transfer kembali.
                             </p>
                             <div className="max-w-2xl">
                                 <label
@@ -1735,8 +1778,13 @@ export default function Registration() {
                                     label="bukti transfer"
                                     doc={draft.proof}
                                     busy={busy}
-                                    upload={(file) =>
-                                        upload(0, 'transfer_proof', file)
+                                    upload={(file, anchor) =>
+                                        upload(
+                                            0,
+                                            'transfer_proof',
+                                            file,
+                                            anchor,
+                                        )
                                     }
                                     remove={() =>
                                         void remove(0, 'transfer_proof')
@@ -1780,6 +1828,10 @@ export default function Registration() {
                                     Kirim pendaftaran
                                 </button>
                             </div>
+                            <div
+                                ref={submitChallenge}
+                                className="empty:hidden"
+                            />
                         </Panel>
                     )}
                 </div>

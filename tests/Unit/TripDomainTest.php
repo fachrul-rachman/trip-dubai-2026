@@ -3,6 +3,7 @@
 use App\Domain\Registration\AgencyCode;
 use App\Domain\Registration\Identity;
 use App\Domain\Registration\Pricing;
+use App\Domain\Registration\ProgramRules;
 use App\Domain\Registration\Trip;
 
 test('calculates all trip prices in integer rupiah', function (array $trips, int $allocation, int $total) {
@@ -47,10 +48,19 @@ test('rejects invalid settings and protects integer totals from overflow', funct
 test('normalizes agency and identity input while preserving leading zeros', function () {
     expect(AgencyCode::fromFullCode(' azhr0001 '))->toBe('AZHR0001')
         ->and(AgencyCode::fromSuffix(' 0001 '))->toBe('AZHR0001')
+        ->and(AgencyCode::fromSuffix(' azhr 0001 '))->toBe('AZHR0001')
+        ->and(fn () => AgencyCode::fromSuffix('AZHRAZHR0001'))->toThrow(InvalidArgumentException::class)
         ->and(Identity::civilNumber(' 0000000000000001 '))->toBe('0000000000000001')
         ->and(Identity::passport(' 00ab1234 '))->toBe('00AB1234')
         ->and(fn () => AgencyCode::fromFullCode('AZHR'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => AgencyCode::fromFullCode('AZHR A'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => Identity::civilNumber('12345'))->toThrow(InvalidArgumentException::class)
         ->and(fn () => Identity::passport('AB 123'))->toThrow(InvalidArgumentException::class);
+});
+
+test('creates WhatsApp links only for valid support phone numbers', function () {
+    expect(ProgramRules::supportUrl('0812-3456-7890'))->toBe('https://wa.me/6281234567890')
+        ->and(ProgramRules::supportUrl('+62 812 3456 7890'))->toBe('https://wa.me/6281234567890')
+        ->and(ProgramRules::supportUrl('wa.me/6281234567890'))->toBe('https://wa.me/6281234567890')
+        ->and(ProgramRules::supportUrl('help@example.invalid'))->toBeNull();
 });

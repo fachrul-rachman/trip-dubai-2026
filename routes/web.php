@@ -16,7 +16,6 @@ Route::inertia('/', 'registration/start')->middleware(PrivateResponse::class)->n
 
 Route::prefix('daftar')->name('registration.')->middleware(PrivateResponse::class)->group(function (): void {
     Route::inertia('/', 'registration/start')->name('start');
-    Route::inertia('privasi', 'registration/privacy')->name('privacy');
     Route::get('status', [DraftController::class, 'state'])->middleware('throttle:120,1,trip-state')->name('state');
     Route::post('kode', [DraftController::class, 'eligibility'])->middleware('throttle:15,1,trip-code')->name('eligibility');
     Route::post('draf', [DraftController::class, 'create'])->middleware('throttle:10,1,trip-create')->name('draft.create');

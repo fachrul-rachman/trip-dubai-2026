@@ -124,8 +124,12 @@ test('requires a valid Turnstile action and hostname when protection is configur
     $this->postJson('/daftar/kode', ['suffix' => '000042'])->assertUnprocessable()->assertJsonValidationErrors('challenge');
     $this->postJson('/daftar/kode', ['suffix' => '000042', 'challenge' => 'wrong-action'])->assertUnprocessable();
     $this->postJson('/daftar/kode', ['suffix' => '000042', 'challenge' => 'wrong-host'])->assertUnprocessable();
-    $this->postJson('/daftar/kode', ['suffix' => '000042', 'challenge' => 'approved-test-token'])
+    $csrf = Str::random(40);
+    $this->withSession(['_token' => $csrf])->withHeader('X-CSRF-TOKEN', $csrf);
+    app()->instance('env', 'production');
+    $this->postJson('/daftar/kode', ['suffix' => 'azhr000042', 'challenge' => 'approved-test-token'])
         ->assertOk()->assertJsonPath('status', 'self_funded_confirmation');
+    app()->instance('env', 'testing');
     Http::assertSentCount(3);
 });
 
@@ -154,7 +158,8 @@ test('requires consent before uploading and queues screening immediately on uplo
     Bus::assertNotDispatched(ScreenTripDocument::class);
 
     config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key', 'trip.openai_model' => 'gpt-6-luna']);
-    $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['authority' => false])->assertUnprocessable();
+    $this->postJson('/daftar/persetujuan', ['authority' => true])->assertOk();
     Bus::assertNotDispatched(ScreenTripDocument::class);
     uploadPublicPhoto($this, 1, 'ktp');
     $document = TripDocument::query()->sole();
@@ -247,11 +252,14 @@ test('allows extra participants to be added before reward slots are complete and
 });
 
 test('freezes a positive quote and recovers it once for an audited submission after closure', function () {
+    ProgramSetting::query()->findOrFail(1)->forceFill(['support_contact' => '0812-3456-7890'])->saveOrFail();
+    $this->getJson('/daftar/status')->assertJsonPath('contact_url', 'https://wa.me/6281234567890');
     $oldToken = createPublicDraft($this, '000033');
     completePublicSlot($this, trip: 'dubai_umrah');
     TripDocument::query()->each(runDocumentCheck(...));
     $summary = $this->getJson('/daftar/ringkasan')->assertJsonPath('payment', null)->assertJsonPath('quote.total', 35500000);
-    $locked = $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk()->assertJsonPath('payment.account', '00000023');
+    $locked = $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk()
+        ->assertJsonPath('payment.account', '00000023')->assertJsonPath('payment.support_url', 'https://wa.me/6281234567890');
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
     config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key', 'trip.openai_model' => 'synthetic-model']);
     uploadPublicPhoto($this, 0, 'transfer_proof');

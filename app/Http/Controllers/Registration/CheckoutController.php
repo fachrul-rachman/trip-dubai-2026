@@ -210,7 +210,7 @@ final class CheckoutController
     private function ensureReady(RegistrationDraft $draft, ProgramSetting $settings): void
     {
         abort_unless($this->canSubmit($draft, $settings), 409, 'Pendaftaran belum bisa dikirim. Hubungi panitia. Jika sudah transfer, jangan transfer lagi.');
-        abort_if($draft->privacy_accepted_at === null, 422, 'Setujui pemberitahuan privasi dan konfirmasi kewenangan atas data peserta.');
+        abort_if($draft->privacy_accepted_at === null, 422, 'Setujui pemeriksaan foto dokumen dan konfirmasi kewenangan atas data peserta.');
         Screening::refreshManualReview($draft);
     }
 
@@ -241,6 +241,7 @@ final class CheckoutController
                 'name' => $draft->payment_hold_at === null ? ($quote['bank_name'] ?? null) : null,
                 'holder' => $draft->payment_hold_at === null ? ($quote['bank_holder'] ?? null) : null,
                 'deadline' => $quote['deadline'] ?? null, 'support' => $quote['support'] ?? null,
+                'support_url' => ProgramRules::supportUrl($quote['support'] ?? null),
             ],
         ];
     }
