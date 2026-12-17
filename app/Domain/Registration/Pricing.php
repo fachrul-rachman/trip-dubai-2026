@@ -10,19 +10,21 @@ final readonly class Pricing
     public function __construct(
         private int $dubaiPrice,
         private int $umrahExtensionPrice,
-        private int $rewardUmrahPrice,
+        private int $rewardSubsidy,
     ) {
-        if ($dubaiPrice < 0 || $umrahExtensionPrice < $dubaiPrice || $rewardUmrahPrice < 0 || $rewardUmrahPrice > $umrahExtensionPrice) {
+        if ($dubaiPrice < 0 || $umrahExtensionPrice < $dubaiPrice || $rewardSubsidy < 0) {
             throw new InvalidArgumentException('Invalid program prices.');
         }
     }
 
     public function payable(Trip $trip, bool $reward): int
     {
-        return match ($trip) {
-            Trip::Dubai => $reward ? 0 : $this->dubaiPrice,
-            Trip::DubaiUmrah => $reward ? $this->rewardUmrahPrice : $this->umrahExtensionPrice,
+        $fullPrice = match ($trip) {
+            Trip::Dubai => $this->dubaiPrice,
+            Trip::DubaiUmrah => $this->umrahExtensionPrice,
         };
+
+        return $reward ? max(0, $fullPrice - $this->rewardSubsidy) : $fullPrice;
     }
 
     /**

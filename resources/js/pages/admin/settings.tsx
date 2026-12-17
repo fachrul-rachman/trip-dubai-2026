@@ -23,7 +23,7 @@ const groups = [
     },
     {
         title: 'Harga perjalanan',
-        hint: 'Isi dalam rupiah utuh. Dubai untuk peserta reward Rp 0.',
+        hint: 'Harga peserta reward dihitung dari harga paket dikurangi subsidi kantor per peserta.',
         fields: [
             {
                 key: 'dubai_price',
@@ -38,8 +38,8 @@ const groups = [
                 required: true,
             },
             {
-                key: 'reward_umrah_price',
-                label: 'Dubai + Umroh reward (Rp)',
+                key: 'reward_subsidy',
+                label: 'Subsidi kantor per peserta reward (Rp)',
                 rupiah: true,
                 required: true,
             },
@@ -84,7 +84,7 @@ export default function SettingsPage({
         closes_at: settings.closes_at ?? '',
         dubai_price: settings.dubai_price ?? '',
         umrah_extension_price: settings.umrah_extension_price ?? '',
-        reward_umrah_price: settings.reward_umrah_price ?? '',
+        reward_subsidy: settings.reward_subsidy ?? '',
         bank_name: settings.bank_name ?? '',
         bank_account: settings.bank_account ?? '',
         bank_holder: settings.bank_holder ?? '',

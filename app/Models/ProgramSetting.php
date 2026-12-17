@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Model;
 /**
  * @property int $dubai_price
  * @property int $umrah_extension_price
- * @property int $reward_umrah_price
+ * @property int $reward_subsidy
  * @property CarbonImmutable|null $opens_at
  * @property CarbonImmutable|null $closes_at
  * @property string|null $bank_name
@@ -28,7 +28,7 @@ final class ProgramSetting extends Model
 
     public function pricing(): Pricing
     {
-        return new Pricing($this->dubai_price, $this->umrah_extension_price, $this->reward_umrah_price);
+        return new Pricing($this->dubai_price, $this->umrah_extension_price, $this->reward_subsidy);
     }
 
     /** @return array<string, string> */
@@ -40,7 +40,6 @@ final class ProgramSetting extends Model
             'dubai_price' => 'integer',
             'umrah_extension_price' => 'integer',
             'reward_subsidy' => 'integer',
-            'reward_umrah_price' => 'integer',
             'bank_account' => 'encrypted',
         ];
     }

@@ -7,22 +7,23 @@ use App\Domain\Registration\ProgramRules;
 use App\Domain\Registration\Trip;
 
 test('calculates all trip prices in integer rupiah', function (array $trips, int $allocation, int $total) {
-    $quote = new Pricing(25_750_000, 35_500_000, 10_500_000)->quote($trips, $allocation);
+    $quote = new Pricing(25_750_000, 35_500_000, 25_000_000)->quote($trips, $allocation);
 
     expect($quote['total'])->toBe($total);
 })->with([
-    'Dubai reward' => [[Trip::Dubai, Trip::Dubai, Trip::Dubai], 3, 0],
+    'Dubai reward' => [[Trip::Dubai], 1, 750_000],
+    'three Dubai rewards' => [[Trip::Dubai, Trip::Dubai, Trip::Dubai], 3, 2_250_000],
     'Umrah reward' => [[Trip::DubaiUmrah], 1, 10_500_000],
     'Dubai self funded' => [[Trip::Dubai], 0, 25_750_000],
     'Umrah self funded' => [[Trip::DubaiUmrah], 0, 35_500_000],
-    'mixed' => [[Trip::DubaiUmrah, Trip::Dubai, Trip::DubaiUmrah, Trip::Dubai, Trip::DubaiUmrah], 3, 82_250_000],
+    'mixed' => [[Trip::DubaiUmrah, Trip::Dubai, Trip::DubaiUmrah, Trip::Dubai, Trip::DubaiUmrah], 3, 83_000_000],
 ]);
 
 test('derives participant category and subsidy from the reward allocation', function () {
-    $quote = new Pricing(25_750_000, 35_500_000, 10_500_000)->quote([Trip::Dubai, Trip::DubaiUmrah, Trip::DubaiUmrah], 2);
+    $quote = new Pricing(25_750_000, 35_500_000, 25_000_000)->quote([Trip::Dubai, Trip::DubaiUmrah, Trip::DubaiUmrah], 2);
 
     expect($quote['participants'])->toBe([
-        ['slot' => 1, 'category' => 'reward', 'trip' => 'dubai', 'full_price' => 25_750_000, 'subsidy' => 25_750_000, 'payable' => 0],
+        ['slot' => 1, 'category' => 'reward', 'trip' => 'dubai', 'full_price' => 25_750_000, 'subsidy' => 25_000_000, 'payable' => 750_000],
         ['slot' => 2, 'category' => 'reward', 'trip' => 'dubai_umrah', 'full_price' => 35_500_000, 'subsidy' => 25_000_000, 'payable' => 10_500_000],
         ['slot' => 3, 'category' => 'self_funded', 'trip' => 'dubai_umrah', 'full_price' => 35_500_000, 'subsidy' => 0, 'payable' => 35_500_000],
     ]);
@@ -39,10 +40,18 @@ test('rejects missing reward slots and quotes without participants', function (a
 
 test('rejects invalid settings and protects integer totals from overflow', function () {
     expect(fn () => new Pricing(25, 24, 25))->toThrow(InvalidArgumentException::class)
-        ->and(fn () => new Pricing(25, 34, 35))->toThrow(InvalidArgumentException::class)
+        ->and(fn () => new Pricing(25, 34, -1))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new Pricing(-1, 34, -1))->toThrow(InvalidArgumentException::class)
         ->and(fn () => new Pricing(PHP_INT_MAX, PHP_INT_MAX, PHP_INT_MAX)->quote([Trip::Dubai, Trip::Dubai], 0))
         ->toThrow(OverflowException::class);
+});
+
+test('caps the applied subsidy at the price of each participant without reducing other participants charges', function () {
+    $quote = new Pricing(25_750_000, 35_500_000, 30_000_000)->quote([Trip::Dubai, Trip::DubaiUmrah, Trip::Dubai], 2);
+    expect($quote['participants'][0]['payable'])->toBe(0)
+        ->and($quote['participants'][0]['subsidy'])->toBe(25_750_000)
+        ->and($quote['participants'][1]['payable'])->toBe(5_500_000)
+        ->and($quote['total'])->toBe(31_250_000);
 });
 
 test('normalizes agency and identity input while preserving leading zeros', function () {

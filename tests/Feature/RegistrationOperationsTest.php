@@ -208,6 +208,7 @@ test('moves a stalled photo to manual review without overriding known mismatches
 });
 
 test('submits a zero cost reward exactly once and never releases bank details', function () {
+    ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25750000])->saveOrFail();
     $token = createPublicDraft($this, '000031', true);
     completePublicSlot($this);
     $this->getJson('/daftar/status')->assertJsonPath('draft.participants.0.documents.ktp.status', 'manual_review')
@@ -236,9 +237,30 @@ test('submits a zero cost reward exactly once and never releases bank details', 
     $this->withCookie(DraftAccess::COOKIE, $token)->getJson('/daftar/status')->assertJsonPath('receipt', $receipt);
     $this->assertDatabaseCount('registrations', 2);
     $submitted = Registration::query()->where('reference', 'AMG-BBBBBB')->sole();
+    ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25000000])->saveOrFail();
     expect($submitted->bank_account)->toBeNull()
         ->and($submitted->transfer_sender_name)->toBeNull()
+        ->and($submitted->fresh()->payable_total)->toBe(0)
         ->and(Participant::query()->sole()->name)->toBe('Synthetic Reward Owner');
+});
+
+test('charges Dubai reward the difference and requires proof for the locked amount', function () {
+    createPublicDraft($this, '000037', reward: true);
+    completePublicSlot($this);
+    $this->getJson('/daftar/status')->assertJsonPath('prices.reward.dubai', 750000)
+        ->assertJsonPath('prices.reward.dubai_umrah', 10500000);
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk()
+        ->assertJsonPath('quote.total', 750000)->assertJsonPath('quote.participants.0.subsidy', 25000000);
+    $this->postJson('/daftar/kirim', ['confirm' => true, 'signature' => $summary->json('signature')])->assertUnprocessable();
+    $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk()
+        ->assertJsonPath('quote.total', 750000);
+    ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25750000])->saveOrFail();
+    $this->getJson('/daftar/ringkasan')->assertJsonPath('quote.total', 750000);
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Rekening Simulasi'])->assertOk();
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.payable', true);
+    expect(Registration::query()->sole()->payable_total)->toBe(750000);
 });
 
 test('allows extra participants to be added before reward slots are complete and keeps only the reward slots by default', function () {
@@ -348,6 +370,7 @@ test('exports bookings and participant photos through authenticated application 
     $proof = TripDocument::query()->where('type', 'transfer_proof')->sole();
     $identity = TripDocument::query()->whereNotNull('participant_id')->get()->keyBy('type');
 
+    ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25750000])->saveOrFail();
     createPublicDraft($this, '000035', reward: true);
     $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'nik' => '0000000000000035', 'passport_number' => '00ABC035'])->assertOk();
     $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
