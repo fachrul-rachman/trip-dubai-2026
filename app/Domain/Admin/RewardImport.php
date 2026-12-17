@@ -49,8 +49,7 @@ final class RewardImport
 
         return DB::transaction(function () use ($approved, $adminId): int {
             // Serialize imports, and keep a draft or registration from becoming locked during this commit.
-            DB::statement('LOCK TABLE reward_eligibilities IN SHARE ROW EXCLUSIVE MODE');
-            DB::statement('LOCK TABLE registration_drafts, registrations IN SHARE MODE');
+            $this->lockWrites();
 
             if ($this->review($approved) !== $approved) {
                 throw new InvalidArgumentException('Data berubah sejak pratinjau. Unggah ulang untuk meninjau data terbaru.');
@@ -74,6 +73,75 @@ final class RewardImport
         }, attempts: 3);
     }
 
+    /** @param array{number: int, cells: array<string, mixed>, hasFormula: bool} $row */
+    public function update(RewardEligibility $reward, array $row, string $revision, int $adminId): void
+    {
+        $normalized = $this->normalize($row);
+        if ($normalized['errors'] !== []) {
+            throw new InvalidArgumentException($normalized['errors'][0]);
+        }
+
+        DB::transaction(function () use ($reward, $normalized, $revision, $adminId): void {
+            $this->lockWrites();
+            $current = RewardEligibility::query()->whereKey($reward->getKey())->firstOrFail();
+            if (! hash_equals(self::revision($current), $revision)) {
+                throw new InvalidArgumentException('Data reward sudah berubah. Muat ulang daftar sebelum mengedit kembali.');
+            }
+
+            $data = $normalized['data'];
+            $previous = self::snapshot($current);
+            if ($previous === $data) {
+                return;
+            }
+
+            if ($this->protectedCodes([$previous['agency_code'], $data['agency_code']]) !== []) {
+                throw new InvalidArgumentException('Kode terhubung ke draf pembayaran atau pendaftaran yang sudah dikirim.');
+            }
+            if ($previous['agency_code'] !== $data['agency_code'] && RewardEligibility::query()->where('agency_code', $data['agency_code'])->exists()) {
+                throw new InvalidArgumentException('Kode AZHR ini sudah terdaftar di Data Reward.');
+            }
+
+            $current->fill($data);
+            $fields = array_keys($current->getDirty());
+            $current->saveOrFail();
+            AdminAudit::record($adminId, 'reward.update', 'reward_eligibility', (int) $current->getKey(), $fields);
+        }, attempts: 3);
+    }
+
+    public static function revision(RewardEligibility $reward): string
+    {
+        return hash('sha256', serialize(self::snapshot($reward)));
+    }
+
+    /** @return RewardData */
+    private static function snapshot(RewardEligibility $reward): array
+    {
+        return [
+            'agency_code' => $reward->agency_code,
+            'owner_name' => $reward->owner_name,
+            'position' => $reward->position->value,
+            'allocation' => $reward->allocation,
+        ];
+    }
+
+    private function lockWrites(): void
+    {
+        DB::statement('LOCK TABLE reward_eligibilities IN SHARE ROW EXCLUSIVE MODE');
+        DB::statement('LOCK TABLE registration_drafts, registrations IN SHARE MODE');
+    }
+
+    /** @param list<string> $codes
+     * @return array<string, true>
+     */
+    private function protectedCodes(array $codes): array
+    {
+        $locked = DB::table('registration_drafts')->whereIn('agency_code', $codes)
+            ->whereNotNull('payment_locked_at')->pluck('agency_code')->all();
+        $submitted = DB::table('registrations')->whereIn('agency_code', $codes)->pluck('agency_code')->all();
+
+        return array_fill_keys([...$locked, ...$submitted], true);
+    }
+
     /**
      * @param  list<ImportRow>  $rows
      * @return list<ReviewedRow>
@@ -82,23 +150,16 @@ final class RewardImport
     {
         $codes = array_values(array_unique(array_filter(array_map(fn (array $row) => $row['data']['agency_code'], $rows))));
         $rewards = RewardEligibility::query()->whereIn('agency_code', $codes)->get()->keyBy('agency_code');
-        $locked = DB::table('registration_drafts')->whereIn('agency_code', $codes)
-            ->whereNotNull('payment_locked_at')->pluck('agency_code')->flip();
-        $submitted = DB::table('registrations')->whereIn('agency_code', $codes)->pluck('agency_code')->flip();
+        $protected = $this->protectedCodes($codes);
 
         $reviewed = [];
         foreach ($rows as $row) {
             $data = $row['data'];
             $code = $data['agency_code'];
             $current = $rewards->get($code);
-            $previous = $current === null ? null : [
-                'agency_code' => $code,
-                'owner_name' => $current->owner_name,
-                'position' => $current->position->value,
-                'allocation' => $current->allocation,
-            ];
+            $previous = $current === null ? null : self::snapshot($current);
 
-            if ($previous !== $data && ($locked->has($code) || $submitted->has($code))) {
+            if ($previous !== $data && isset($protected[$code])) {
                 $row['errors'][] = 'Kode terhubung ke draf pembayaran atau pendaftaran yang sudah dikirim.';
             }
 

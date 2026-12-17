@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Admin\RewardImport;
 use App\Models\Admin;
 use App\Models\ProgramSetting;
 use App\Models\RewardEligibility;
@@ -157,6 +158,50 @@ test('adds a numeric reward code manually with its leading zeros and rejects dup
     $this->assertDatabaseHas('audit_events', ['action' => 'reward.add']);
     $this->post(route('admin.rewards.store'), [...$payload, 'allocation' => '4'])->assertSessionHasErrors('suffix');
     $this->assertDatabaseHas('reward_eligibilities', ['agency_code' => 'AZHR000041', 'allocation' => 2]);
+});
+
+test('edits a reward manually and rejects duplicate codes and stale changes', function () {
+    $reward = RewardEligibility::query()->create(['agency_code' => 'AZHR000071', 'owner_name' => 'Synthetic Before Edit', 'position' => 'MD', 'allocation' => 1]);
+    RewardEligibility::query()->create(['agency_code' => 'AZHR000072', 'owner_name' => 'Another Synthetic Owner', 'position' => 'RD', 'allocation' => 1]);
+    $url = route('admin.rewards.update', $reward);
+    $payload = ['suffix' => 'AZHR000073', 'owner_name' => 'Synthetic After Edit', 'position' => 'BDD', 'allocation' => '3', 'revision' => RewardImport::revision($reward)];
+    $this->patch($url, $payload)->assertRedirect(route('admin.login'));
+
+    $this->actingAs(adminFoundationAccount(), 'admin')->from(route('admin.dashboard'));
+    $this->patch($url, [...$payload, 'suffix' => '000072'])->assertRedirect(route('admin.rewards.index'))->assertSessionHasErrors('revision');
+    $this->patch($url, [...$payload, 'allocation' => '0'])->assertSessionHasErrors('allocation');
+    $this->patch($url.'?search=Synthetic', $payload)->assertRedirect(route('admin.rewards.index', ['search' => 'Synthetic']));
+    $this->assertDatabaseHas('reward_eligibilities', ['id' => $reward->id, 'agency_code' => 'AZHR000073', 'owner_name' => 'Synthetic After Edit', 'position' => 'BDD', 'allocation' => 3]);
+    $this->assertDatabaseHas('audit_events', ['action' => 'reward.update', 'subject_id' => $reward->id]);
+    $this->patch($url, [...$payload, 'owner_name' => 'Synthetic Stale Edit'])->assertSessionHasErrors('revision');
+    expect($reward->fresh()->owner_name)->toBe('Synthetic After Edit');
+    $this->assertDatabaseCount('reward_eligibilities', 2);
+    $this->assertDatabaseCount('audit_events', 1);
+});
+
+test('protects payment drafts and submitted rewards when editing either the original or new agency code', function () {
+    $this->actingAs(adminFoundationAccount(), 'admin')->from(route('admin.rewards.index'));
+    $reward = RewardEligibility::query()->create(['agency_code' => 'AZHR000074', 'owner_name' => 'Synthetic Protected Reward', 'position' => 'MD', 'allocation' => 2]);
+    $other = RewardEligibility::query()->create(['agency_code' => 'AZHR000075', 'owner_name' => 'Synthetic Other Reward', 'position' => 'MD', 'allocation' => 1]);
+    DB::table('registration_drafts')->insert([
+        'agency_code' => $reward->agency_code, 'token_digest' => str_repeat('c', 64), 'expires_at' => now()->addDay(),
+        'payment_locked_at' => now(), 'locked_quote' => '{}', 'locked_bank_account' => 'synthetic',
+    ]);
+
+    $payload = ['suffix' => '000076', 'owner_name' => 'Synthetic Changed Reward', 'position' => 'MD', 'allocation' => 1];
+    $this->patch(route('admin.rewards.update', $reward), [...$payload, 'revision' => RewardImport::revision($reward)])
+        ->assertSessionHasErrors('revision');
+    $this->patch(route('admin.rewards.update', $other), [...$payload, 'suffix' => '000074', 'revision' => RewardImport::revision($other)])
+        ->assertSessionHasErrors('revision');
+    DB::table('registrations')->insert([
+        'reference' => 'AMG-TEST76', 'agency_code' => $other->agency_code, 'reward_eligibility_id' => $other->id,
+        'submission_token_digest' => str_repeat('d', 64), 'owner_name' => 'synthetic', 'position' => 'MD',
+        'whatsapp_contact' => 'synthetic', 'reward_allocation' => 1, 'payable_total' => 0, 'quote' => '{"total":0}',
+    ]);
+    $this->patch(route('admin.rewards.update', $other), [...$payload, 'revision' => RewardImport::revision($other)])
+        ->assertSessionHasErrors('revision');
+    expect($reward->fresh()->allocation)->toBe(2)->and($other->fresh()->agency_code)->toBe('AZHR000075');
+    $this->assertDatabaseCount('audit_events', 0);
 });
 
 test('marks malformed rows, workbook formulas, duplicate codes and locked drafts in the preview', function () {

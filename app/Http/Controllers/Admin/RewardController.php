@@ -11,6 +11,7 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -51,7 +52,9 @@ final class RewardController
         }
 
         return Inertia::render('admin/rewards', [
-            'rewards' => $query->paginate(20, ['id', 'agency_code', 'owner_name', 'position', 'allocation'])->appends(['search' => $search, ...$filters]),
+            'rewards' => $query->paginate(20, ['id', 'agency_code', 'owner_name', 'position', 'allocation'])
+                ->appends(['search' => $search, ...$filters])
+                ->through(fn (RewardEligibility $reward) => [...$reward->toArray(), 'revision' => RewardImport::revision($reward)]),
             'search' => $search,
             'filters' => $filters,
             'preview' => $this->storedPreview($request),
@@ -68,24 +71,8 @@ final class RewardController
 
     public function store(Request $request, RewardImport $import): RedirectResponse
     {
-        $data = $request->validate([
-            'suffix' => ['required', 'string', 'max:251'],
-            'owner_name' => ['required', 'string', 'max:255'],
-            'position' => ['required', Rule::enum(Position::class)],
-            'allocation' => ['required', 'integer', 'min:1', 'max:2147483647'],
-        ], [
-            'suffix.*' => 'Isi bagian kode setelah AZHR dengan angka.',
-            'owner_name.*' => 'Isi nama resmi penerima reward.',
-            'position.*' => 'Pilih posisi penerima reward.',
-            'allocation.*' => 'Isi jatah reward dengan bilangan bulat positif.',
-        ]);
-
-        $code = ProgramRules::code($data['suffix']);
-        $rows = $import->preview([[
-            'number' => 1,
-            'cells' => ['A' => $code, 'B' => $data['owner_name'], 'C' => $data['position'], 'D' => (int) $data['allocation']],
-            'hasFormula' => false,
-        ]]);
+        $row = $this->manualRow($request);
+        $rows = $import->preview([$row]);
 
         if ($rows[0]['status'] !== 'add') {
             throw ValidationException::withMessages(['suffix' => $rows[0]['errors'][0] ?? 'Kode AZHR ini sudah terdaftar di Data Reward.']);
@@ -98,6 +85,48 @@ final class RewardController
         }
 
         return to_route('admin.rewards.index')->with('admin_notice', 'Penerima reward berhasil ditambahkan.');
+    }
+
+    public function update(Request $request, RewardEligibility $reward, RewardImport $import): RedirectResponse
+    {
+        $returnUrl = route('admin.rewards.index', Arr::only($request->query(), ['search', 'position', 'registered', 'page']));
+        try {
+            $validated = $request->validate(['revision' => ['required', 'string', 'size:64']]);
+            $row = $this->manualRow($request);
+            $import->update($reward, $row, $validated['revision'], (int) $request->user('admin')?->getAuthIdentifier());
+        } catch (ValidationException $exception) {
+            throw $exception->redirectTo($returnUrl);
+        } catch (InvalidArgumentException $exception) {
+            throw ValidationException::withMessages(['revision' => $exception->getMessage()])->redirectTo($returnUrl);
+        }
+
+        $request->session()->forget(self::SESSION_KEY);
+
+        return redirect($returnUrl)->with('admin_notice', 'Data reward berhasil diperbarui.');
+    }
+
+    /** @return array{number: int, cells: array<string, mixed>, hasFormula: bool} */
+    private function manualRow(Request $request): array
+    {
+        $data = $request->validate([
+            'suffix' => ['required', 'string', 'max:255'],
+            'owner_name' => ['required', 'string', 'max:255'],
+            'position' => ['required', Rule::enum(Position::class)],
+            'allocation' => ['required', 'integer', 'min:1', 'max:2147483647'],
+        ], [
+            'suffix.*' => 'Isi bagian kode setelah AZHR dengan angka.',
+            'owner_name.*' => 'Isi nama resmi penerima reward.',
+            'position.*' => 'Pilih posisi penerima reward.',
+            'allocation.*' => 'Isi jatah reward dengan bilangan bulat positif.',
+        ]);
+
+        $code = ProgramRules::code($data['suffix']);
+
+        return [
+            'number' => 1,
+            'cells' => ['A' => $code, 'B' => $data['owner_name'], 'C' => $data['position'], 'D' => (int) $data['allocation']],
+            'hasFormula' => false,
+        ];
     }
 
     public function preview(Request $request, RewardWorkbook $workbook, RewardImport $import): RedirectResponse

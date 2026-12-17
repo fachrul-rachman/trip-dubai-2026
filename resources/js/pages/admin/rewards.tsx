@@ -4,8 +4,10 @@ import {
     CircleCheck,
     Download,
     FileUp,
+    Pencil,
     Search,
 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import AdminLayout from '@/admin/admin-layout';
 import { positions } from '@/admin/operations';
 import { FieldError, SuccessNotice } from '@/admin/form-feedback';
@@ -26,8 +28,9 @@ type PreviewRow = {
 };
 
 type Preview = { token: string; rows: PreviewRow[] };
+type ListedReward = Reward & { id: number; revision: string };
 type Page = {
-    data: (Reward & { id: number })[];
+    data: ListedReward[];
     current_page: number;
     last_page: number;
     prev_page_url: string | null;
@@ -51,157 +54,234 @@ const statusText = {
 const tableClass =
     'w-full border-collapse text-left [&_td]:px-3 [&_td]:py-3 [&_th]:px-3 [&_th]:py-3 [&_thead]:bg-sky-50 [&_tbody_tr]:border-b [&_tbody_tr]:border-slate-200';
 
-function AddReward() {
+function RewardForm({
+    reward,
+    onDone,
+}: {
+    reward?: ListedReward;
+    onDone?: () => void;
+}) {
+    const prefix = reward ? 'edit-reward' : 'reward';
     const form = useForm({
-        suffix: '',
-        owner_name: '',
-        position: '',
-        allocation: '',
+        suffix: reward?.agency_code.slice(4) ?? '',
+        owner_name: reward?.owner_name ?? '',
+        position: reward?.position ?? '',
+        allocation: reward ? String(reward.allocation) : '',
+        revision: reward?.revision ?? '',
     });
 
+    return (
+        <form
+            className="space-y-4"
+            onSubmit={(event) => {
+                event.preventDefault();
+                if (reward) {
+                    form.patch(
+                        `/admin/data-reward/${reward.id}${window.location.search}`,
+                        {
+                            preserveScroll: true,
+                            onSuccess: onDone,
+                        },
+                    );
+                } else {
+                    form.post('/admin/data-reward', {
+                        preserveScroll: true,
+                        onSuccess: () => form.reset(),
+                    });
+                }
+            }}
+        >
+            <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <div>
+                    <label htmlFor={`${prefix}-suffix`} className="admin-label">
+                        Bagian kode setelah AZHR
+                    </label>
+                    <div className="flex items-center gap-2">
+                        <span className="rounded bg-slate-100 px-2 py-2 font-semibold">
+                            AZHR
+                        </span>
+                        <input
+                            id={`${prefix}-suffix`}
+                            className="admin-input"
+                            inputMode="numeric"
+                            pattern="[0-9]{1,251}"
+                            maxLength={255}
+                            required
+                            value={form.data.suffix}
+                            onChange={(event) =>
+                                form.setData(
+                                    'suffix',
+                                    event.target.value
+                                        .trim()
+                                        .replace(/^AZHR\s*/i, ''),
+                                )
+                            }
+                            aria-invalid={!!form.errors.suffix}
+                            aria-describedby={
+                                form.errors.suffix
+                                    ? `${prefix}-suffix-error`
+                                    : undefined
+                            }
+                        />
+                    </div>
+                    <FieldError
+                        name={`${prefix}-suffix`}
+                        message={form.errors.suffix}
+                    />
+                </div>
+                <div>
+                    <label htmlFor={`${prefix}-owner`} className="admin-label">
+                        Nama resmi penerima
+                    </label>
+                    <input
+                        id={`${prefix}-owner`}
+                        className="admin-input"
+                        maxLength={255}
+                        required
+                        value={form.data.owner_name}
+                        onChange={(event) =>
+                            form.setData('owner_name', event.target.value)
+                        }
+                        aria-invalid={!!form.errors.owner_name}
+                        aria-describedby={
+                            form.errors.owner_name
+                                ? `${prefix}-owner-error`
+                                : undefined
+                        }
+                    />
+                    <FieldError
+                        name={`${prefix}-owner`}
+                        message={form.errors.owner_name}
+                    />
+                </div>
+                <div>
+                    <label
+                        htmlFor={`${prefix}-position`}
+                        className="admin-label"
+                    >
+                        Posisi
+                    </label>
+                    <select
+                        id={`${prefix}-position`}
+                        className="admin-input"
+                        required
+                        value={form.data.position}
+                        onChange={(event) =>
+                            form.setData('position', event.target.value)
+                        }
+                        aria-invalid={!!form.errors.position}
+                        aria-describedby={
+                            form.errors.position
+                                ? `${prefix}-position-error`
+                                : undefined
+                        }
+                    >
+                        <option value="">Pilih posisi</option>
+                        {positions.map((position) => (
+                            <option key={position}>{position}</option>
+                        ))}
+                    </select>
+                    <FieldError
+                        name={`${prefix}-position`}
+                        message={form.errors.position}
+                    />
+                </div>
+                <div>
+                    <label
+                        htmlFor={`${prefix}-allocation`}
+                        className="admin-label"
+                    >
+                        Jatah reward
+                    </label>
+                    <input
+                        id={`${prefix}-allocation`}
+                        className="admin-input"
+                        inputMode="numeric"
+                        pattern="[0-9]+"
+                        required
+                        value={form.data.allocation}
+                        onChange={(event) =>
+                            form.setData('allocation', event.target.value)
+                        }
+                        aria-invalid={!!form.errors.allocation}
+                        aria-describedby={
+                            form.errors.allocation
+                                ? `${prefix}-allocation-error`
+                                : undefined
+                        }
+                    />
+                    <FieldError
+                        name={`${prefix}-allocation`}
+                        message={form.errors.allocation}
+                    />
+                </div>
+            </div>
+            <FieldError
+                name={`${prefix}-revision`}
+                message={form.errors.revision}
+            />
+            <div className="flex flex-wrap gap-3">
+                {reward && (
+                    <button
+                        type="button"
+                        className="admin-button admin-secondary"
+                        disabled={form.processing}
+                        onClick={onDone}
+                    >
+                        Batal
+                    </button>
+                )}
+                <button
+                    className="admin-button admin-primary"
+                    disabled={form.processing}
+                >
+                    {form.processing
+                        ? 'Menyimpan…'
+                        : reward
+                          ? 'Simpan perubahan'
+                          : 'Simpan penerima'}
+                </button>
+            </div>
+        </form>
+    );
+}
+
+function AddReward() {
     return (
         <details className="admin-panel">
             <summary className="admin-focus min-h-11 cursor-pointer rounded text-xl font-semibold text-sky-950">
                 Tambah penerima reward
             </summary>
-            <form
-                className="space-y-4"
-                onSubmit={(event) => {
-                    event.preventDefault();
-                    form.post('/admin/data-reward', {
-                        preserveScroll: true,
-                        onSuccess: () => form.reset(),
-                    });
-                }}
-            >
-                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                    <div>
-                        <label htmlFor="reward-suffix" className="admin-label">
-                            Bagian kode setelah AZHR
-                        </label>
-                        <div className="flex items-center gap-2">
-                            <span className="rounded bg-slate-100 px-2 py-2 font-semibold">
-                                AZHR
-                            </span>
-                            <input
-                                id="reward-suffix"
-                                className="admin-input"
-                                inputMode="numeric"
-                                pattern="[0-9]+"
-                                maxLength={251}
-                                required
-                                value={form.data.suffix}
-                                onChange={(event) =>
-                                    form.setData('suffix', event.target.value)
-                                }
-                                aria-invalid={!!form.errors.suffix}
-                                aria-describedby={
-                                    form.errors.suffix
-                                        ? 'reward-suffix-error'
-                                        : undefined
-                                }
-                            />
-                        </div>
-                        <FieldError
-                            name="reward-suffix"
-                            message={form.errors.suffix}
-                        />
-                    </div>
-                    <div>
-                        <label htmlFor="reward-owner" className="admin-label">
-                            Nama resmi penerima
-                        </label>
-                        <input
-                            id="reward-owner"
-                            className="admin-input"
-                            maxLength={255}
-                            required
-                            value={form.data.owner_name}
-                            onChange={(event) =>
-                                form.setData('owner_name', event.target.value)
-                            }
-                            aria-invalid={!!form.errors.owner_name}
-                            aria-describedby={
-                                form.errors.owner_name
-                                    ? 'reward-owner-error'
-                                    : undefined
-                            }
-                        />
-                        <FieldError
-                            name="reward-owner"
-                            message={form.errors.owner_name}
-                        />
-                    </div>
-                    <div>
-                        <label
-                            htmlFor="reward-position"
-                            className="admin-label"
-                        >
-                            Posisi
-                        </label>
-                        <select
-                            id="reward-position"
-                            className="admin-input"
-                            required
-                            value={form.data.position}
-                            onChange={(event) =>
-                                form.setData('position', event.target.value)
-                            }
-                            aria-invalid={!!form.errors.position}
-                            aria-describedby={
-                                form.errors.position
-                                    ? 'reward-position-error'
-                                    : undefined
-                            }
-                        >
-                            <option value="">Pilih posisi</option>
-                            {positions.map((position) => (
-                                <option key={position}>{position}</option>
-                            ))}
-                        </select>
-                        <FieldError
-                            name="reward-position"
-                            message={form.errors.position}
-                        />
-                    </div>
-                    <div>
-                        <label
-                            htmlFor="reward-allocation"
-                            className="admin-label"
-                        >
-                            Jatah reward
-                        </label>
-                        <input
-                            id="reward-allocation"
-                            className="admin-input"
-                            inputMode="numeric"
-                            pattern="[0-9]+"
-                            required
-                            value={form.data.allocation}
-                            onChange={(event) =>
-                                form.setData('allocation', event.target.value)
-                            }
-                            aria-invalid={!!form.errors.allocation}
-                            aria-describedby={
-                                form.errors.allocation
-                                    ? 'reward-allocation-error'
-                                    : undefined
-                            }
-                        />
-                        <FieldError
-                            name="reward-allocation"
-                            message={form.errors.allocation}
-                        />
-                    </div>
-                </div>
-                <button
-                    className="admin-button admin-primary"
-                    disabled={form.processing}
-                >
-                    {form.processing ? 'Menyimpan…' : 'Simpan penerima'}
-                </button>
-            </form>
+            <RewardForm />
         </details>
+    );
+}
+
+function EditReward({
+    reward,
+    onDone,
+}: {
+    reward: ListedReward;
+    onDone: () => void;
+}) {
+    const heading = useRef<HTMLHeadingElement>(null);
+    useEffect(() => heading.current?.focus(), []);
+
+    return (
+        <section
+            className="mt-4 space-y-4 rounded-lg border border-sky-200 bg-sky-50 p-4"
+            aria-labelledby="edit-reward-title"
+        >
+            <h3
+                id="edit-reward-title"
+                ref={heading}
+                tabIndex={-1}
+                className="admin-focus text-lg font-semibold text-sky-950"
+            >
+                Edit penerima {reward.agency_code}
+            </h3>
+            <RewardForm reward={reward} onDone={onDone} />
+        </section>
     );
 }
 
@@ -367,6 +447,7 @@ export default function RewardsPage({
         position: filters.position ?? '',
         registered: filters.registered ?? '',
     });
+    const [editing, setEditing] = useState<ListedReward | null>(null);
 
     return (
         <AdminLayout title="Data Reward">
@@ -461,6 +542,7 @@ export default function RewardsPage({
                         className="mt-4"
                         onSubmit={(event) => {
                             event.preventDefault();
+                            setEditing(null);
                             searchForm.get('/admin/data-reward', {
                                 preserveScroll: true,
                             });
@@ -540,6 +622,13 @@ export default function RewardsPage({
                             )}
                         </div>
                     </form>
+                    {editing && (
+                        <EditReward
+                            key={`${editing.id}-${editing.revision}`}
+                            reward={editing}
+                            onDone={() => setEditing(null)}
+                        />
+                    )}
                     {rewards.data.length === 0 ? (
                         <p className="mt-5 text-slate-700">
                             {search || filters.position || filters.registered
@@ -553,7 +642,7 @@ export default function RewardsPage({
                             aria-label="Tabel daftar reward"
                             tabIndex={0}
                         >
-                            <table className={`${tableClass} min-w-[31rem]`}>
+                            <table className={`${tableClass} min-w-[37rem]`}>
                                 <thead>
                                     <tr>
                                         {columns.map((column) => (
@@ -561,6 +650,7 @@ export default function RewardsPage({
                                                 {column.label}
                                             </th>
                                         ))}
+                                        <th scope="col">Aksi</th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -574,6 +664,25 @@ export default function RewardsPage({
                                                     {reward[key]}
                                                 </td>
                                             ))}
+                                            <td>
+                                                <button
+                                                    type="button"
+                                                    className="admin-button admin-secondary"
+                                                    disabled={
+                                                        searchForm.processing
+                                                    }
+                                                    aria-label={`Edit ${reward.agency_code}`}
+                                                    onClick={() =>
+                                                        setEditing(reward)
+                                                    }
+                                                >
+                                                    <Pencil
+                                                        size={17}
+                                                        aria-hidden="true"
+                                                    />{' '}
+                                                    Edit
+                                                </button>
+                                            </td>
                                         </tr>
                                     ))}
                                 </tbody>

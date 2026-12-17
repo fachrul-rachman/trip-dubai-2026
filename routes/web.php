@@ -46,6 +46,7 @@ Route::prefix('admin')->name('admin.')->middleware(PrivateResponse::class)->grou
         Route::post('logout', [SessionController::class, 'destroy'])->name('logout');
         Route::get('data-reward', [RewardController::class, 'index'])->name('rewards.index');
         Route::post('data-reward', [RewardController::class, 'store'])->name('rewards.store');
+        Route::patch('data-reward/{reward}', [RewardController::class, 'update'])->whereNumber('reward')->name('rewards.update');
         Route::get('data-reward/templat', [RewardController::class, 'template'])->name('rewards.template');
         Route::post('data-reward/pratinjau', [RewardController::class, 'preview'])->middleware('throttle:10,1')->name('rewards.preview');
         Route::post('data-reward/simpan', [RewardController::class, 'commit'])->name('rewards.commit');
