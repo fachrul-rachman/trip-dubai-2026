@@ -13,6 +13,7 @@ use App\Domain\Registration\Screening;
 use App\Domain\Registration\Trip;
 use App\Models\Participant;
 use App\Models\Registration;
+use App\Models\RegistrationExportGrant;
 use App\Models\TripDocument;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\RedirectResponse;
@@ -40,14 +41,23 @@ final class RegistrationsController
         return Inertia::render('admin/registrations', [
             'page' => $page, 'filters' => $filters,
             'export_url' => route('admin.registrations.export', $filters, absolute: false),
+            'export_csrf' => $request->session()->token(),
         ]);
     }
 
     public function export(Request $request): StreamedResponse
     {
         $filters = $this->filters($request);
-        $file = RegistrationExport::build($filters);
-        AdminAudit::record($this->actor($request), 'registrations.exported', 'registration_export', 0, array_keys(array_filter($filters)));
+        [$grant, $file] = DB::transaction(function () use ($request, $filters): array {
+            $grant = RegistrationExportGrant::query()->create([
+                'admin_id' => $this->actor($request),
+                'expires_at' => now()->addDays(90),
+            ]);
+            $file = RegistrationExport::build($filters, $grant);
+            AdminAudit::record($this->actor($request), 'registrations.exported', 'registration_export', (int) $grant->getKey(), array_keys(array_filter($filters)));
+
+            return [$grant, $file];
+        });
 
         return response()->streamDownload(static function () use ($file): void {
             try {
@@ -55,9 +65,35 @@ final class RegistrationsController
             } finally {
                 fclose($file);
             }
-        }, 'pendaftaran-amg-'.now('Asia/Jakarta')->format('Y-m-d').'.xlsx', [
+        }, $grant->filename(), [
             'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         ]);
+    }
+
+    public function exportAccess(Request $request): Response
+    {
+        $page = RegistrationExportGrant::query()->latest('id')->paginate(20)->through(fn (RegistrationExportGrant $grant) => [
+            'id' => $grant->getKey(),
+            'filename' => $grant->filename(),
+            'expires_at' => $grant->expires_at->toIso8601String(),
+            'revoked_at' => $grant->revoked_at?->toIso8601String(),
+            'available' => $grant->available(),
+        ]);
+
+        return Inertia::render('admin/export-access', ['page' => $page, 'notice' => $request->session()->get('admin_notice')]);
+    }
+
+    public function revokeExport(Request $request, RegistrationExportGrant $grant): RedirectResponse
+    {
+        DB::transaction(function () use ($request, $grant): void {
+            $revoked = RegistrationExportGrant::query()->whereKey($grant->getKey())->whereNull('revoked_at')
+                ->update(['revoked_at' => now()]);
+            if ($revoked > 0) {
+                AdminAudit::record($this->actor($request), 'registrations.export_revoked', 'registration_export', (int) $grant->getKey(), []);
+            }
+        });
+
+        return to_route('admin.registrations.export-access')->with('admin_notice', 'Akses foto dari Excel ini telah dicabut.');
     }
 
     /** @return array<string, string|null> */

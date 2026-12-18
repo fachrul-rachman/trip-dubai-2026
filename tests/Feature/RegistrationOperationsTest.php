@@ -8,8 +8,10 @@ use App\Models\Participant;
 use App\Models\ProgramSetting;
 use App\Models\Registration;
 use App\Models\RegistrationDraft;
+use App\Models\RegistrationExportGrant;
 use App\Models\RewardEligibility;
 use App\Models\TripDocument;
+use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Foundation\Testing\TestCase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Bus;
@@ -383,7 +385,7 @@ test('freezes a positive quote and recovers it once for an audited submission af
     $this->get(route('admin.dashboard'))->assertOk()->assertInertia(fn ($page) => $page->where('totals.reported', 0));
 });
 
-test('exports bookings and participant photos through authenticated application links', function () {
+test('exports sorted bookings with revocable 90 day travel photo links', function () {
     createPublicDraft($this, '000034');
     completePublicSlot($this);
     $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'name' => '=1+1'])->assertOk();
@@ -397,11 +399,15 @@ test('exports bookings and participant photos through authenticated application 
     $identity = TripDocument::query()->whereNotNull('participant_id')->get()->keyBy('type');
 
     ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25750000])->saveOrFail();
-    createPublicDraft($this, '000035', reward: true);
+    createPublicDraft($this, '9', reward: true, allocation: 2);
     $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'nik' => '0000000000000035', 'passport_number' => '00ABC035'])->assertOk();
     $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
     foreach (['ktp', 'kk', 'passport'] as $type) {
         uploadPublicPhoto($this, 1, $type);
+    }
+    $this->patchJson('/daftar/peserta/2', [...publicSlotInput(), 'name' => 'Synthetic Companion', 'nik' => '0000000000000036', 'passport_number' => '00ABC036'])->assertOk();
+    foreach (['ktp', 'kk', 'passport'] as $type) {
+        uploadPublicPhoto($this, 2, $type);
     }
     $this->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertOk();
     $freeSummary = $this->getJson('/daftar/ringkasan')->assertJsonPath('quote.total', 0);
@@ -410,7 +416,7 @@ test('exports bookings and participant photos through authenticated application 
 
     $exportUrl = route('admin.registrations.export');
     $proofUrl = route('admin.registrations.document', [$paid->reference, $proof->getKey()]);
-    $this->get($exportUrl)->assertRedirect(route('admin.login'));
+    $this->post($exportUrl)->assertRedirect(route('admin.login'));
     $this->get($proofUrl)->assertRedirect(route('admin.login'));
     $admin = Admin::query()->create(['phone' => '+10000000000', 'password' => 'SyntheticPassword123!']);
     $this->actingAs($admin, 'admin')->get($proofUrl)->assertOk();
@@ -418,28 +424,43 @@ test('exports bookings and participant photos through authenticated application 
 
     $file = tempnam(sys_get_temp_dir(), 'trip-export-test-');
     try {
-        $response = $this->get($exportUrl)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $response = $this->post($exportUrl)->assertOk()->assertHeader('Cache-Control', 'no-store, private');
+        $grant = RegistrationExportGrant::query()->sole();
+        expect($grant->expires_at->timestamp - $grant->created_at->timestamp)->toBe(90 * 86400);
         file_put_contents($file, $response->streamedContent());
         $workbook = (new Xlsx)->load($file);
         try {
             expect($workbook->getSheetNames())->toBe(['Pendaftaran', 'Peserta']);
             $orders = $workbook->getSheet(0);
             $people = $workbook->getSheet(1);
-            expect($orders->getCell('B2')->getValue())->toBe('AZHR000034')
-                ->and($orders->getCell('C2')->getValue())->toBe('=1+1')
-                ->and($orders->getCell('C2')->getDataType())->toBe(DataType::TYPE_STRING)
-                ->and($orders->getCell('F2')->getValue())->toBe(25750000)
-                ->and($orders->getCell('F3')->getValue())->toBe(0)
-                ->and($orders->getCell('G2')->getValue())->toBe('00000023')
-                ->and($orders->getCell('H2')->getValue())->toBe('Rekening Simulasi')
-                ->and($orders->getCell('I2')->getHyperlink()->getUrl())->toBe($proofUrl)
-                ->and($orders->getCell('I3')->getValue())->toBeNull()
-                ->and($people->getCell('F2')->getValue())->toBe('0000000000000031')
-                ->and($people->getCell('G2')->getValue())->toBe('0000000000000042')
-                ->and($people->getCell('O2')->getValue())->toBe('Perempuan');
-            foreach (['L2' => 'ktp', 'M2' => 'kk', 'N2' => 'passport'] as $cell => $type) {
-                expect($people->getCell($cell)->getHyperlink()->getUrl())
-                    ->toBe(route('admin.registrations.document', [$paid->reference, $identity[$type]->getKey()]));
+            expect($orders->getCell('B2')->getValue())->toBe('AZHR9')
+                ->and($orders->getCell('B3')->getValue())->toBe('AZHR000034')
+                ->and($orders->getCell('C3')->getValue())->toBe('=1+1')
+                ->and($orders->getCell('C3')->getDataType())->toBe(DataType::TYPE_STRING)
+                ->and($orders->getCell('F3')->getValue())->toBe(25750000)
+                ->and($orders->getCell('F2')->getValue())->toBe(0)
+                ->and($orders->getCell('G3')->getValue())->toBe('00000023')
+                ->and($orders->getCell('H3')->getValue())->toBe('Rekening Simulasi')
+                ->and($orders->getCell('I2')->getValue())->toBeNull()
+                ->and($people->getCell('B2')->getValue())->toBe('AZHR9')
+                ->and($people->getCell('B3')->getValue())->toBe('AZHR9')
+                ->and($people->getCell('B4')->getValue())->toBe('AZHR000034')
+                ->and($people->getCell('C2')->getValue())->toBe('Synthetic Reward Owner')
+                ->and($people->getCell('C3')->getValue())->toBe('Synthetic Reward Owner')
+                ->and($people->getCell('D2')->getValue())->toBe(1)
+                ->and($people->getCell('D3')->getValue())->toBe(2)
+                ->and($people->getCell('E3')->getValue())->toBe('Synthetic Companion')
+                ->and($people->getCell('F2')->getValue())->toBe('Utama')
+                ->and($people->getCell('F3')->getValue())->toBe('Pendamping')
+                ->and($people->getCell('J4')->getValue())->toBe('0000000000000031')
+                ->and($people->getCell('K4')->getValue())->toBe('0000000000000042')
+                ->and($people->getCell('I4')->getValue())->toBe('Perempuan');
+            $guestProof = $orders->getCell('I3')->getHyperlink()->getUrl();
+            $links = [];
+            foreach (['P4' => 'ktp', 'Q4' => 'kk', 'R4' => 'passport'] as $cell => $type) {
+                $links[$type] = $people->getCell($cell)->getHyperlink()->getUrl();
+                expect($links[$type])->toContain('/berkas-travel/'.$grant->getKey().'/'.$identity[$type]->getKey().'/'.$identity[$type]->version.'?')
+                    ->toContain('signature=');
             }
         } finally {
             $workbook->disconnectWorksheets();
@@ -448,11 +469,41 @@ test('exports bookings and participant photos through authenticated application 
         $filters = ['payment' => 'with_proof'];
         $this->get(route('admin.registrations.index', $filters))->assertInertia(fn ($page) => $page
             ->has('page.data', 1)->where('export_url', route('admin.registrations.export', $filters, absolute: false)));
-        $filtered = $this->get(route('admin.registrations.export', $filters))->assertOk();
+        $filtered = $this->post(route('admin.registrations.export', $filters))->assertOk();
         file_put_contents($file, $filtered->streamedContent());
         $workbook = (new Xlsx)->load($file);
         expect($workbook->getSheet(0)->getHighestDataRow())->toBe(2)->and($workbook->getSheet(1)->getHighestDataRow())->toBe(2);
+        $secondLink = $workbook->getSheet(0)->getCell('I2')->getHyperlink()->getUrl();
         $workbook->disconnectWorksheets();
+
+        $this->post(route('admin.logout'))->assertRedirect();
+        $this->get($proofUrl)->assertRedirect(route('admin.login'));
+        $this->get($guestProof)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        foreach ($links as $link) {
+            $this->get($link)->assertOk();
+        }
+        $this->get(str_replace('signature=', 'signature=x', $guestProof))->assertForbidden();
+
+        DB::table('trip_storage_objects')->where('object_key', $identity['ktp']->object_key)->update(['disk' => 's3']);
+        $remote = Mockery::mock(AwsS3V3Adapter::class);
+        $remote->shouldReceive('temporaryUrl')->once()->with($identity['ktp']->object_key, Mockery::on(
+            fn ($expiry) => abs($expiry->timestamp - now()->addMinutes(5)->timestamp) <= 1,
+        ))->andReturn('https://example.invalid/synthetic-photo.jpg?signature=mock');
+        Storage::set('s3', $remote);
+        $this->get($links['ktp'])->assertRedirect('https://example.invalid/synthetic-photo.jpg?signature=mock')
+            ->assertHeader('Cache-Control', 'no-store, private');
+
+        $identity['kk']->forceFill(['version' => $identity['kk']->version + 1])->saveOrFail();
+        $this->get($links['kk'])->assertNotFound();
+        $this->delete(route('admin.registrations.revoke-export', $grant))->assertRedirect(route('admin.login'));
+        $this->actingAs($admin, 'admin')->get(route('admin.registrations.export-access'))
+            ->assertInertia(fn ($page) => $page->has('page.data', 2));
+        $this->delete(route('admin.registrations.revoke-export', $grant))->assertRedirect(route('admin.registrations.export-access'));
+        $this->get($guestProof)->assertNotFound();
+        $this->get($secondLink)->assertOk();
+        $this->travel(91)->days();
+        $this->get($secondLink)->assertForbidden();
+        $this->assertDatabaseHas('audit_events', ['action' => 'registrations.export_revoked', 'subject_id' => $grant->getKey()]);
     } finally {
         unlink($file);
     }

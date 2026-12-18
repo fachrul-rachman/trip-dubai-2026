@@ -1,5 +1,5 @@
 import { Link, useForm } from '@inertiajs/react';
-import { Download, Search } from 'lucide-react';
+import { Download, Link2, Search } from 'lucide-react';
 import AdminLayout from '@/admin/admin-layout';
 import { FormErrors, money, Pagination, positions } from '@/admin/operations';
 import type { Page } from '@/admin/operations';
@@ -59,10 +59,12 @@ export default function Registrations({
     page,
     filters,
     export_url,
+    export_csrf,
 }: {
     page: Page<Row>;
     filters: Partial<Record<Filter, string>>;
     export_url: string;
+    export_csrf: string;
 }) {
     const form = useForm<Record<Filter, string>>({
         search: '',
@@ -147,13 +149,32 @@ export default function Registrations({
                 className="admin-panel mt-5"
                 aria-label="Daftar pendaftaran"
             >
-                <div className="mb-3 flex justify-end">
-                    <a
+                <div className="mb-3 flex flex-wrap items-center justify-end gap-3">
+                    <p className="grow text-sm text-slate-700">
+                        Tautan foto dalam Excel bisa dibuka tanpa login selama
+                        90 hari.
+                    </p>
+                    <Link
                         className="admin-button admin-secondary"
-                        href={export_url}
+                        href="/admin/pendaftaran/akses-excel"
                     >
-                        <Download size={19} aria-hidden="true" /> Unduh Excel
-                    </a>
+                        <Link2 size={19} aria-hidden="true" /> Kelola akses
+                        Excel
+                    </Link>
+                    <form method="post" action={export_url}>
+                        <input
+                            type="hidden"
+                            name="_token"
+                            value={export_csrf}
+                        />
+                        <button
+                            className="admin-button admin-primary"
+                            type="submit"
+                        >
+                            <Download size={19} aria-hidden="true" /> Unduh
+                            Excel
+                        </button>
+                    </form>
                 </div>
                 {page.data.length === 0 ? (
                     <p>Belum ada pendaftaran yang cocok.</p>

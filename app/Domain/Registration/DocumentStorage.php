@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 use Throwable;
 
@@ -113,5 +114,21 @@ final class DocumentStorage
                 fclose($stream);
             }
         }, 200, ['Content-Type' => 'image/jpeg', 'Cache-Control' => 'private, no-store', 'X-Content-Type-Options' => 'nosniff']);
+    }
+
+    public static function travelView(TripDocument $document): Response
+    {
+        try {
+            $disk = self::diskForObject($document->object_key);
+            if ($disk instanceof AwsS3V3Adapter) {
+                $url = $disk->temporaryUrl($document->object_key, now()->addMinutes(5));
+
+                return redirect()->away($url);
+            }
+        } catch (Throwable) {
+            abort(503, 'Foto belum dapat dibuka. Coba kembali.');
+        }
+
+        return self::view($document);
     }
 }

@@ -9,10 +9,16 @@ use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Registration\CheckoutController;
 use App\Http\Controllers\Registration\DocumentController;
 use App\Http\Controllers\Registration\DraftController;
+use App\Http\Controllers\Registration\TravelDocumentController;
 use App\Http\Middleware\PrivateResponse;
 use Illuminate\Support\Facades\Route;
 
 Route::inertia('/', 'registration/start')->middleware(PrivateResponse::class)->name('home');
+
+Route::get('berkas-travel/{grant}/{document}/{version}', TravelDocumentController::class)
+    ->whereNumber(['grant', 'document', 'version'])
+    ->middleware([PrivateResponse::class, 'signed:relative', 'throttle:300,1,trip-travel-document'])
+    ->name('travel.document');
 
 Route::prefix('daftar')->name('registration.')->middleware(PrivateResponse::class)->group(function (): void {
     Route::inertia('/', 'registration/start')->name('start');
@@ -54,7 +60,9 @@ Route::prefix('admin')->name('admin.')->middleware(PrivateResponse::class)->grou
         Route::get('pengaturan', [SettingsController::class, 'edit'])->name('settings.edit');
         Route::put('pengaturan', [SettingsController::class, 'update'])->name('settings.update');
         Route::get('pendaftaran', [RegistrationsController::class, 'index'])->name('registrations.index');
-        Route::get('pendaftaran/export', [RegistrationsController::class, 'export'])->name('registrations.export');
+        Route::post('pendaftaran/export', [RegistrationsController::class, 'export'])->name('registrations.export');
+        Route::get('pendaftaran/akses-excel', [RegistrationsController::class, 'exportAccess'])->name('registrations.export-access');
+        Route::delete('pendaftaran/akses-excel/{grant}', [RegistrationsController::class, 'revokeExport'])->whereNumber('grant')->name('registrations.revoke-export');
         Route::prefix('pendaftaran/{registration:reference}')->name('registrations.')->group(function (): void {
             Route::get('/', [RegistrationsController::class, 'show'])->name('show');
             Route::patch('peserta/{slot}', [RegistrationsController::class, 'identity'])->whereNumber('slot')->name('identity');
