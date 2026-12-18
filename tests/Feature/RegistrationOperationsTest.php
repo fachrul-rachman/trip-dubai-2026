@@ -445,19 +445,20 @@ test('exports sorted bookings with revocable 90 day travel photo links', functio
                 ->and($people->getCell('B2')->getValue())->toBe('AZHR9')
                 ->and($people->getCell('B3')->getValue())->toBe('AZHR9')
                 ->and($people->getCell('B4')->getValue())->toBe('AZHR000034')
-                ->and($people->getCell('C2')->getValue())->toBe('Synthetic Reward Owner')
-                ->and($people->getCell('C3')->getValue())->toBe('Synthetic Reward Owner')
-                ->and($people->getCell('D2')->getValue())->toBe(1)
-                ->and($people->getCell('D3')->getValue())->toBe(2)
-                ->and($people->getCell('E3')->getValue())->toBe('Synthetic Companion')
-                ->and($people->getCell('F2')->getValue())->toBe('Utama')
-                ->and($people->getCell('F3')->getValue())->toBe('Pendamping')
-                ->and($people->getCell('J4')->getValue())->toBe('0000000000000031')
-                ->and($people->getCell('K4')->getValue())->toBe('0000000000000042')
-                ->and($people->getCell('I4')->getValue())->toBe('Perempuan');
+                ->and($people->getCell('C1')->getValue())->toBe('Peserta ke-')
+                ->and($people->getCell('C2')->getValue())->toBe(1)
+                ->and($people->getCell('C3')->getValue())->toBe(2)
+                ->and($people->getCell('D2')->getValue())->toBe('Synthetic Reward Owner')
+                ->and($people->getCell('D3')->getValue())->toBe('Synthetic Companion')
+                ->and($people->getCell('E2')->getValue())->toBe('Utama')
+                ->and($people->getCell('E3')->getValue())->toBe('Pendamping')
+                ->and($people->getCell('I4')->getValue())->toBe('0000000000000031')
+                ->and($people->getCell('J4')->getValue())->toBe('0000000000000042')
+                ->and($people->getCell('H4')->getValue())->toBe('Perempuan')
+                ->and($people->getHighestColumn())->toBe('R');
             $guestProof = $orders->getCell('I3')->getHyperlink()->getUrl();
             $links = [];
-            foreach (['P4' => 'ktp', 'Q4' => 'kk', 'R4' => 'passport'] as $cell => $type) {
+            foreach (['O4' => 'ktp', 'P4' => 'kk', 'Q4' => 'passport'] as $cell => $type) {
                 $links[$type] = $people->getCell($cell)->getHyperlink()->getUrl();
                 expect($links[$type])->toContain('/berkas-travel/'.$grant->getKey().'/'.$identity[$type]->getKey().'/'.$identity[$type]->version.'?')
                     ->toContain('signature=');

@@ -34,7 +34,7 @@ final class RegistrationExport
             'Tautan berlaku sampai (WIB)' => 30,
         ]);
         self::header($participants, [
-            'Referensi' => 24, 'Kode AZHR' => 18, 'Nama peserta utama' => 30, 'Peserta ke-' => 14,
+            'Referensi' => 24, 'Kode AZHR' => 18, 'Peserta ke-' => 14,
             'Nama peserta' => 30, 'Peran peserta' => 18, 'Kategori' => 20, 'Perjalanan' => 20, 'Jenis kelamin' => 18,
             'NIK' => 22, 'Nomor KK' => 22, 'Nomor paspor' => 20, 'Harga (Rp)' => 18, 'Subsidi (Rp)' => 18,
             'Biaya peserta (Rp)' => 22, 'Foto KTP' => 16, 'Foto KK' => 16, 'Foto paspor' => 16,
@@ -80,7 +80,7 @@ final class RegistrationExport
                 foreach ($peopleByRegistration->get($entry->getKey(), []) as $person) {
                     $cost = $amounts[$person->slot] ?? [];
                     self::row($participants, $participantRow, [
-                        $entry->reference, $entry->agency_code, $entry->owner_name, $person->slot, $person->name,
+                        $entry->reference, $entry->agency_code, $person->slot, $person->name,
                         $person->slot === 1 ? 'Utama' : 'Pendamping',
                         $person->category === 'reward' ? 'Reward' : 'Biaya mandiri',
                         match ($person->trip) {
@@ -94,7 +94,7 @@ final class RegistrationExport
                         null, null, null, $expiry,
                     ]);
                     $photos = $identityPhotos->get($person->getKey());
-                    foreach (['P' => 'ktp', 'Q' => 'kk', 'R' => 'passport'] as $column => $type) {
+                    foreach (['O' => 'ktp', 'P' => 'kk', 'Q' => 'passport'] as $column => $type) {
                         self::documentLink($participants, $column.$participantRow, $grant, $photos?->firstWhere('type', $type));
                     }
                     $participantRow++;
@@ -103,7 +103,7 @@ final class RegistrationExport
         }
 
         $registrations->setAutoFilter('A1:L'.($registrationRow - 1));
-        $participants->setAutoFilter('A1:S'.($participantRow - 1));
+        $participants->setAutoFilter('A1:R'.($participantRow - 1));
 
         $file = tmpfile();
         if ($file === false) {
