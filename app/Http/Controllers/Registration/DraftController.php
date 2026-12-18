@@ -228,7 +228,7 @@ final class DraftController
 
     public function amend(Request $request): JsonResponse
     {
-        $data = $request->validate(['suffix' => ['required', 'string', 'max:255'], 'reference' => ['required', 'string', 'max:255'],
+        $data = $request->validate(['suffix' => ['required', 'string', 'max:255'],
             'contact' => ['required', 'string', 'max:32']]);
         ProgramRules::challenge($request, 'draft');
         $code = ProgramRules::code($data['suffix']);
@@ -239,7 +239,7 @@ final class DraftController
             abort_if(DraftAccess::current($request, lock: true) !== null, 409, 'Anda masih memiliki draf.');
             abort_unless(ProgramRules::open(ProgramSetting::query()->findOrFail(1)), 409, 'Pendaftaran sedang ditutup. Hubungi panitia.');
             $registration = Registration::query()->where('agency_code', $code)->where('active', true)
-                ->where('reference', strtoupper(trim($data['reference'])))->lockForUpdate()->first();
+                ->lockForUpdate()->first();
             if ($registration === null || AdminPhone::normalize($data['contact']) !== $registration->whatsapp_contact) {
                 return null;
             }
@@ -249,7 +249,7 @@ final class DraftController
         });
         if ($state === null) {
             RateLimiter::hit($rateKey, 3600);
-            abort(422, 'Kode, nomor referensi, atau nomor HP tidak cocok. Hubungi panitia jika lupa.');
+            abort(422, 'Kode AZHR atau nomor HP tidak cocok. Hubungi panitia jika lupa.');
         }
         RateLimiter::clear($rateKey);
 

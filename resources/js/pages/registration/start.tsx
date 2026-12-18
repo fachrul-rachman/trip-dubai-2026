@@ -320,7 +320,6 @@ export default function Registration() {
     const [state, setState] = useState<State | null>(null);
     const [checkout, setCheckout] = useState<Checkout | null>(null);
     const [suffix, setSuffix] = useState('');
-    const [reference, setReference] = useState('');
     const [verificationPhone, setVerificationPhone] = useState('');
     const [lookup, setLookup] = useState<Lookup | null>(null);
     const [count, setCount] = useState('1');
@@ -849,8 +848,8 @@ export default function Registration() {
                                 <strong>{state.receipt.reference}</strong>
                             </p>
                             <p>
-                                Simpan nomor referensi ini untuk memperbarui
-                                data di kemudian hari.
+                                Simpan nomor referensi ini sebagai bukti
+                                pendaftaran.
                             </p>
                             {state.receipt.payable && (
                                 <p>
@@ -1037,7 +1036,6 @@ export default function Registration() {
                                                         'POST',
                                                         {
                                                             suffix,
-                                                            reference,
                                                             contact:
                                                                 verificationPhone,
                                                             challenge:
@@ -1049,35 +1047,19 @@ export default function Registration() {
                                                         },
                                                     );
                                                     setLookup(null);
-                                                    setReference('');
                                                     setVerificationPhone('');
                                                 });
                                             }}
                                         >
                                             <p>
-                                                Kode sudah terdaftar. Verifikasi
-                                                dengan nomor referensi dan nomor
-                                                HP saat pendaftaran untuk
+                                                Kode sudah terdaftar. Masukkan
+                                                nomor HP saat pendaftaran untuk
                                                 memperbarui data.
                                             </p>
                                             <p>
                                                 Anda hanya perlu membayar jika
                                                 menambah peserta.
                                             </p>
-                                            <label className="admin-label">
-                                                Nomor referensi
-                                                <input
-                                                    className="admin-input mt-1"
-                                                    required
-                                                    value={reference}
-                                                    onChange={(event) =>
-                                                        setReference(
-                                                            event.target.value,
-                                                        )
-                                                    }
-                                                    placeholder="AMG-..."
-                                                />
-                                            </label>
                                             <label className="admin-label">
                                                 Nomor HP terdaftar
                                                 <input

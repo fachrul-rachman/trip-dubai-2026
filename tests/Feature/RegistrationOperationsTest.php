@@ -570,7 +570,8 @@ test('reopens verified registrations, updates photos without paying, and preserv
     // Simulate an older submission with no portrait yet.
     TripDocument::query()->where('type', 'portrait')->delete();
     $this->withCookie(DraftAccess::COOKIE, '');
-    $verification = ['suffix' => '000085', 'reference' => $reference, 'contact' => '080000000031'];
+    $verification = ['suffix' => '000085', 'contact' => '080000000031'];
+    $this->postJson('/daftar/perbarui', ['suffix' => '000085'])->assertUnprocessable()->assertJsonValidationErrors('contact');
     $this->postJson('/daftar/perbarui', [...$verification, 'contact' => '080000000099'])->assertUnprocessable();
     $this->getJson('/daftar/status')->assertJsonPath('draft', null);
     $response = $this->postJson('/daftar/perbarui', $verification)->assertCreated()
