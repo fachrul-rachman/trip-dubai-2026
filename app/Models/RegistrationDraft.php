@@ -27,8 +27,11 @@ use Illuminate\Database\Eloquent\Model;
  * @property array<string, mixed>|null $locked_quote
  * @property string|null $locked_bank_account
  * @property string|null $transfer_sender_name
+ * @property int|null $amends_registration_id
+ * @property int $original_count
+ * @property string|null $original_digest
  */
-#[Hidden(['token_digest', 'owner_name', 'whatsapp_contact', 'locked_bank_account', 'transfer_sender_name'])]
+#[Hidden(['token_digest', 'owner_name', 'whatsapp_contact', 'locked_bank_account', 'transfer_sender_name', 'original_digest'])]
 final class RegistrationDraft extends Model
 {
     protected $dateFormat = 'Y-m-d H:i:sP';

@@ -14,11 +14,19 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $participant_id
  * @property int|null $registration_draft_id
  * @property int|null $registration_id
+ * @property int|null $payment_amount
+ * @property string|null $payment_account
+ * @property string|null $payment_sender
  */
-#[Hidden(['object_key'])]
+#[Hidden(['object_key', 'payment_account', 'payment_sender'])]
 final class TripDocument extends Model
 {
     protected $table = 'documents';
 
     protected $dateFormat = 'Y-m-d H:i:sP';
+
+    protected function casts(): array
+    {
+        return ['payment_account' => 'encrypted', 'payment_sender' => 'encrypted'];
+    }
 }

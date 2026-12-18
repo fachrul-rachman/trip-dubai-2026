@@ -27,6 +27,8 @@ type Doc = {
     status?: string;
     message?: string | null;
     review?: { checked: boolean; notes: string | null } | null;
+    amount?: number;
+    sender?: string | null;
 };
 type Person = {
     slot: number;
@@ -62,6 +64,8 @@ const labels: Record<string, string> = {
     ktp: 'KTP',
     kk: 'Kartu Keluarga',
     passport: 'Paspor',
+    portrait: 'Pas foto',
+    birth_certificate: 'Akta kelahiran',
     transfer_proof: 'Bukti transfer',
 };
 
@@ -416,10 +420,12 @@ function PaymentEvidence({
     base,
     entry,
     proof,
+    additionalProofs,
 }: {
     base: string;
     entry: Entry;
     proof: Doc | null;
+    additionalProofs: Doc[];
 }) {
     return (
         <section
@@ -453,13 +459,28 @@ function PaymentEvidence({
                         </div>
                     </dl>
                     {proof ? (
-                        <Document
-                            key={proof.version}
-                            doc={proof}
-                            base={base}
-                            active={entry.active}
-                            showTitle={false}
-                        />
+                        [proof, ...additionalProofs].map((item, index) => (
+                            <div
+                                key={item.id}
+                                className="space-y-2 border-t border-slate-200 pt-3"
+                            >
+                                <h3 className="font-semibold">
+                                    {index === 0
+                                        ? 'Transfer awal'
+                                        : `Transfer tambahan ${index}`}{' '}
+                                    {item.amount !== undefined &&
+                                        money(item.amount)}
+                                </h3>
+                                <p>{item.sender ?? 'Belum dicantumkan'}</p>
+                                <Document
+                                    key={`${item.id}-${item.version}`}
+                                    doc={item}
+                                    base={base}
+                                    active={entry.active}
+                                    showTitle={false}
+                                />
+                            </div>
+                        ))
                     ) : (
                         <p className="text-slate-700">
                             Belum ada bukti transfer.
@@ -475,11 +496,13 @@ export default function RegistrationDetail({
     entry,
     participants,
     proof,
+    additional_proofs,
     notice,
 }: {
     entry: Entry;
     participants: Person[];
     proof: Doc | null;
+    additional_proofs: Doc[];
     notice: string | null;
 }) {
     const base = '/admin/pendaftaran/' + entry.reference;
@@ -553,7 +576,12 @@ export default function RegistrationDetail({
                     </details>
                 </section>
 
-                <PaymentEvidence base={base} entry={entry} proof={proof} />
+                <PaymentEvidence
+                    base={base}
+                    entry={entry}
+                    proof={proof}
+                    additionalProofs={additional_proofs}
+                />
 
                 <section
                     className="admin-panel space-y-3"

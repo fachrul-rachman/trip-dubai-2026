@@ -109,7 +109,7 @@ final class RegistrationsController
 
     public function show(Request $request, Registration $registration): Response
     {
-        $docs = RegistrationQueries::documents($registration)->get();
+        $docs = RegistrationQueries::documents($registration)->orderBy('id')->get();
         $proof = $docs->firstWhere('type', 'transfer_proof');
         $participants = RegistrationQueries::participants($registration)->get()->map(fn (Participant $participant) => [
             'slot' => $participant->slot, 'category' => $participant->category, 'trip' => $participant->trip?->value,
@@ -133,7 +133,15 @@ final class RegistrationsController
                 'id' => $proof->getKey(), 'type' => $proof->type, 'version' => $proof->version,
                 'status' => $proof->ai_status, 'message' => $proof->correction_message,
                 'review' => DB::table('document_reviews')->where('document_id', $proof->getKey())->first(),
+                'amount' => $proof->payment_amount ?? $registration->payable_total,
+                'sender' => $proof->payment_sender ?? $registration->transfer_sender_name,
             ],
+            'additional_proofs' => $docs->where('type', 'transfer_proof')->skip(1)->map(fn (TripDocument $document) => [
+                'id' => $document->getKey(), 'type' => $document->type, 'version' => $document->version,
+                'status' => $document->ai_status, 'message' => $document->correction_message,
+                'review' => DB::table('document_reviews')->where('document_id', $document->getKey())->first(),
+                'amount' => $document->payment_amount, 'sender' => $document->payment_sender,
+            ])->values(),
             'notice' => $request->session()->get('admin_notice'),
         ]);
     }

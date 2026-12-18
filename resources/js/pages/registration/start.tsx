@@ -43,6 +43,7 @@ type Draft = {
     position: string | null;
     contact: string;
     allocation: number;
+    original_count: number;
     cursor: number;
     step: 'participants' | 'summary' | 'payment';
     expires_at: string;
@@ -53,7 +54,7 @@ type Draft = {
     participants: Participant[];
     proof: DocumentStatus | null;
 };
-type Receipt = { reference: string; payable: boolean };
+type Receipt = { reference: string; payable: boolean; updated?: boolean };
 type State = {
     open: boolean;
     contact: string | null;
@@ -102,6 +103,8 @@ const types = [
     { key: 'ktp', label: 'KTP' },
     { key: 'kk', label: 'Kartu Keluarga' },
     { key: 'passport', label: 'Paspor' },
+    { key: 'portrait', label: 'Pas foto' },
+    { key: 'birth_certificate', label: 'Akta kelahiran', optional: true },
 ];
 const money = (amount: number) =>
     new Intl.NumberFormat('id-ID', {
@@ -222,7 +225,19 @@ function Photo({
     return (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-slate-200 py-3 last:border-b-0">
             <div className="min-w-0 grow">
-                <h4 className="font-semibold">Foto {label}</h4>
+                <h4 className="font-semibold">
+                    {type === 'portrait' ? label : `Foto ${label}`}
+                </h4>
+                {type === 'portrait' && (
+                    <p className="text-sm text-slate-700">
+                        Wajah terlihat jelas, jangan memakai kacamata.
+                    </p>
+                )}
+                {type === 'birth_certificate' && (
+                    <p className="text-sm text-slate-700">
+                        Khusus peserta di bawah 18 tahun (opsional).
+                    </p>
+                )}
                 {statusText && (
                     <p
                         className={`mt-1 flex items-start gap-2 text-sm ${status === 'invalid' ? 'text-red-800' : status === 'manual_review' ? 'text-amber-900' : 'text-slate-700'}`}
@@ -305,6 +320,8 @@ export default function Registration() {
     const [state, setState] = useState<State | null>(null);
     const [checkout, setCheckout] = useState<Checkout | null>(null);
     const [suffix, setSuffix] = useState('');
+    const [reference, setReference] = useState('');
+    const [verificationPhone, setVerificationPhone] = useState('');
     const [lookup, setLookup] = useState<Lookup | null>(null);
     const [count, setCount] = useState('1');
     const [position, setPosition] = useState('');
@@ -611,8 +628,15 @@ export default function Registration() {
     const isReward = (draft?.allocation ?? 0) > 0;
     const currentCount =
         (draft?.participants.length ?? 0) - (draft?.allocation ?? 0);
-    const minCount = isReward && currentCount > 0 ? 0 : 1;
-    const maxCount = (state?.limit ?? 32) - (draft?.allocation ?? 0);
+    const originalCount = draft?.original_count ?? 0;
+    const minCount =
+        originalCount > 0
+            ? originalCount - (draft?.allocation ?? 0)
+            : isReward
+              ? 0
+              : 1;
+    const maxCount =
+        Math.max(state?.limit ?? 32, originalCount) - (draft?.allocation ?? 0);
     const validCount =
         count.trim() !== '' &&
         Number.isInteger(Number(count)) &&
@@ -626,7 +650,9 @@ export default function Registration() {
         <div className="space-y-4" id="participant-count">
             <div className="grid gap-4 sm:grid-cols-2">
                 <label className="font-semibold">
-                    {isReward ? 'Jumlah peserta tambahan' : 'Jumlah peserta'}
+                    {isReward
+                        ? 'Jumlah peserta biaya mandiri'
+                        : 'Jumlah peserta'}
                     <input
                         type="number"
                         min={minCount}
@@ -639,7 +665,7 @@ export default function Registration() {
                         }}
                     />
                 </label>
-                {!isReward && (
+                {!isReward && !originalCount && (
                     <label className="font-semibold">
                         Posisi
                         <select
@@ -657,6 +683,11 @@ export default function Registration() {
                     </label>
                 )}
             </div>
+            {originalCount > 0 && (
+                <p className="text-sm text-slate-700">
+                    Peserta yang sudah terdaftar tidak dapat dikurangi.
+                </p>
+            )}
             {removesParticipants && (
                 <label className="flex min-h-11 items-center gap-3">
                     <input
@@ -703,7 +734,9 @@ export default function Registration() {
         </div>
     );
     const documentsReady = draft?.participants.every((row) =>
-        types.every(({ key }) => accepted(row.documents[key])),
+        types.every(
+            ({ key, optional }) => optional || accepted(row.documents[key]),
+        ),
     );
     const missingGender = draft?.participants.find((row) => !row.data.gender);
     const invalidDocuments = draft?.participants.some((row) =>
@@ -803,10 +836,21 @@ export default function Registration() {
                         </p>
                     )}
                     {state?.receipt && (
-                        <Panel title="Pendaftaran diterima" complete>
+                        <Panel
+                            title={
+                                state.receipt.updated
+                                    ? 'Pembaruan data berhasil'
+                                    : 'Pendaftaran diterima'
+                            }
+                            complete
+                        >
                             <p>
                                 Nomor referensi{' '}
                                 <strong>{state.receipt.reference}</strong>
+                            </p>
+                            <p>
+                                Simpan nomor referensi ini untuk memperbarui
+                                data di kemudian hari.
                             </p>
                             {state.receipt.payable && (
                                 <p>
@@ -838,8 +882,8 @@ export default function Registration() {
                                         })
                                     }
                                 >
-                                    <Plus size={18} aria-hidden="true" /> Buat
-                                    pendaftaran baru
+                                    <Plus size={18} aria-hidden="true" /> Daftar
+                                    / perbarui data
                                 </button>
                             </div>
                         </Panel>
@@ -855,9 +899,10 @@ export default function Registration() {
                             {!lookup && (
                                 <div className="space-y-2 text-slate-700">
                                     <p>
-                                        Siapkan foto KTP, Kartu Keluarga, dan
-                                        paspor untuk setiap peserta. Bukti
-                                        transfer diperlukan jika ada biaya.
+                                        Siapkan foto KTP, Kartu Keluarga,
+                                        paspor, dan pas foto untuk setiap
+                                        peserta. Bukti transfer diperlukan jika
+                                        ada biaya.
                                     </p>
                                     <p>
                                         Draf tersimpan selama 24 jam dan dapat
@@ -982,10 +1027,79 @@ export default function Registration() {
                                         </p>
                                     )}
                                     {lookup.status === 'already_registered' && (
-                                        <p>
-                                            Kode ini tidak dapat dipakai.
-                                            Hubungi panitia.
-                                        </p>
+                                        <form
+                                            className="space-y-4"
+                                            onSubmit={(event) => {
+                                                event.preventDefault();
+                                                void run(async () => {
+                                                    await mutate(
+                                                        'perbarui',
+                                                        'POST',
+                                                        {
+                                                            suffix,
+                                                            reference,
+                                                            contact:
+                                                                verificationPhone,
+                                                            challenge:
+                                                                await challenge(
+                                                                    state.site_key,
+                                                                    'draft',
+                                                                    codeChallenge.current,
+                                                                ),
+                                                        },
+                                                    );
+                                                    setLookup(null);
+                                                    setReference('');
+                                                    setVerificationPhone('');
+                                                });
+                                            }}
+                                        >
+                                            <p>
+                                                Kode sudah terdaftar. Verifikasi
+                                                dengan nomor referensi dan nomor
+                                                HP saat pendaftaran untuk
+                                                memperbarui data.
+                                            </p>
+                                            <p>
+                                                Anda hanya perlu membayar jika
+                                                menambah peserta.
+                                            </p>
+                                            <label className="admin-label">
+                                                Nomor referensi
+                                                <input
+                                                    className="admin-input mt-1"
+                                                    required
+                                                    value={reference}
+                                                    onChange={(event) =>
+                                                        setReference(
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                    placeholder="AMG-..."
+                                                />
+                                            </label>
+                                            <label className="admin-label">
+                                                Nomor HP terdaftar
+                                                <input
+                                                    className="admin-input mt-1"
+                                                    type="tel"
+                                                    required
+                                                    value={verificationPhone}
+                                                    onChange={(event) =>
+                                                        setVerificationPhone(
+                                                            event.target.value,
+                                                        )
+                                                    }
+                                                />
+                                            </label>
+                                            <button
+                                                type="submit"
+                                                className="admin-button admin-primary"
+                                                disabled={busy}
+                                            >
+                                                Perbarui data
+                                            </button>
+                                        </form>
                                     )}
                                     <div className="flex flex-wrap gap-3">
                                         <button
@@ -1156,6 +1270,12 @@ export default function Registration() {
                                         <legend className="admin-label">
                                             Pilihan perjalanan
                                         </legend>
+                                        {slot <= originalCount && (
+                                            <p className="text-sm text-slate-700">
+                                                Perjalanan sudah terdaftar dan
+                                                tidak dapat diubah.
+                                            </p>
+                                        )}
                                         <div className="grid gap-3 sm:grid-cols-2">
                                             {(
                                                 Object.keys(
@@ -1173,7 +1293,11 @@ export default function Registration() {
                                                         checked={
                                                             form.trip === trip
                                                         }
-                                                        disabled={draft.locked}
+                                                        disabled={
+                                                            draft.locked ||
+                                                            slot <=
+                                                                originalCount
+                                                        }
                                                         onChange={() =>
                                                             edit('trip', trip)
                                                         }
@@ -1183,6 +1307,8 @@ export default function Registration() {
                                                             {tripLabels[trip]}
                                                         </strong>
                                                         {!draft.locked &&
+                                                            slot >
+                                                                originalCount &&
                                                             state &&
                                                             money(
                                                                 state.prices[
@@ -1519,9 +1645,12 @@ export default function Registration() {
                                                                 )}
                                                             </td>
                                                             <td>
-                                                                {money(
-                                                                    row.payable,
-                                                                )}
+                                                                {row.slot <=
+                                                                originalCount
+                                                                    ? 'Sudah terdaftar'
+                                                                    : money(
+                                                                          row.payable,
+                                                                      )}
                                                             </td>
                                                         </tr>
                                                     ),
@@ -1530,7 +1659,10 @@ export default function Registration() {
                                         </table>
                                     </div>
                                     <p className="text-xl font-bold">
-                                        Total {money(checkout.quote.total)}
+                                        {originalCount
+                                            ? 'Biaya tambahan'
+                                            : 'Total'}{' '}
+                                        {money(checkout.quote.total)}
                                     </p>
                                 </>
                             )}
@@ -1613,7 +1745,9 @@ export default function Registration() {
                                             disabled={busy || !confirm}
                                             onClick={() => void submit()}
                                         >
-                                            Kirim pendaftaran
+                                            {originalCount
+                                                ? 'Simpan pembaruan'
+                                                : 'Kirim pendaftaran'}
                                         </button>
                                     ) : (
                                         <button
@@ -1845,7 +1979,9 @@ export default function Registration() {
                                     }
                                     onClick={() => void submit()}
                                 >
-                                    Kirim pendaftaran
+                                    {originalCount
+                                        ? 'Simpan pembaruan'
+                                        : 'Kirim pendaftaran'}
                                 </button>
                             </div>
                             <div

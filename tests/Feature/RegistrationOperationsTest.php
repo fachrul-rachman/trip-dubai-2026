@@ -74,7 +74,7 @@ function completePublicSlot(TestCase $test, string $trip = 'dubai'): void
 {
     $test->patchJson('/daftar/peserta/1', publicSlotInput($trip))->assertOk();
     $test->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
-    foreach (['ktp', 'kk', 'passport'] as $type) {
+    foreach (['ktp', 'kk', 'passport', 'portrait'] as $type) {
         uploadPublicPhoto($test, 1, $type);
     }
     $test->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertOk();
@@ -191,7 +191,7 @@ test('moves a stalled photo to manual review without overriding known mismatches
     config(['trip.openai_identity_approved' => true, 'trip.openai_key' => 'synthetic-key']);
     $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'passport_number' => ''])->assertOk();
     $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
-    foreach (['ktp', 'kk', 'passport'] as $type) {
+    foreach (['ktp', 'kk', 'passport', 'portrait'] as $type) {
         uploadPublicPhoto($this, 1, $type);
     }
     $ktp = TripDocument::query()->where('type', 'ktp')->sole();
@@ -288,7 +288,7 @@ test('starts a new registration after a completed booking without affecting eith
     $this->getJson('/daftar/status')->assertJsonPath('draft.code', 'AZHR000079')->assertJsonPath('receipt', null);
     $this->assertDatabaseHas('registrations', ['reference' => $reference, 'active' => true]);
     $this->assertDatabaseCount('participants', 2);
-    $this->assertDatabaseCount('documents', 3);
+    $this->assertDatabaseCount('documents', 4);
 });
 
 test('allows extra participants to be added before reward slots are complete and keeps only the reward slots by default', function () {
@@ -388,6 +388,7 @@ test('freezes a positive quote and recovers it once for an audited submission af
 test('exports sorted bookings with revocable 90 day travel photo links', function () {
     createPublicDraft($this, '000034');
     completePublicSlot($this);
+    uploadPublicPhoto($this, 1, 'birth_certificate');
     $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'name' => '=1+1'])->assertOk();
     $summary = $this->getJson('/daftar/ringkasan')->assertOk();
     $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
@@ -402,11 +403,11 @@ test('exports sorted bookings with revocable 90 day travel photo links', functio
     createPublicDraft($this, '9', reward: true, allocation: 2);
     $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'nik' => '0000000000000035', 'passport_number' => '00ABC035'])->assertOk();
     $this->postJson('/daftar/persetujuan', ['privacy' => true, 'authority' => true])->assertOk();
-    foreach (['ktp', 'kk', 'passport'] as $type) {
+    foreach (['ktp', 'kk', 'passport', 'portrait'] as $type) {
         uploadPublicPhoto($this, 1, $type);
     }
     $this->patchJson('/daftar/peserta/2', [...publicSlotInput(), 'name' => 'Synthetic Companion', 'nik' => '0000000000000036', 'passport_number' => '00ABC036'])->assertOk();
-    foreach (['ktp', 'kk', 'passport'] as $type) {
+    foreach (['ktp', 'kk', 'passport', 'portrait'] as $type) {
         uploadPublicPhoto($this, 2, $type);
     }
     $this->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertOk();
@@ -430,7 +431,7 @@ test('exports sorted bookings with revocable 90 day travel photo links', functio
         file_put_contents($file, $response->streamedContent());
         $workbook = (new Xlsx)->load($file);
         try {
-            expect($workbook->getSheetNames())->toBe(['Pendaftaran', 'Peserta']);
+            expect($workbook->getSheetNames())->toBe(['Pendaftaran', 'Peserta', 'Pembayaran']);
             $orders = $workbook->getSheet(0);
             $people = $workbook->getSheet(1);
             expect($orders->getCell('B2')->getValue())->toBe('AZHR9')
@@ -455,10 +456,10 @@ test('exports sorted bookings with revocable 90 day travel photo links', functio
                 ->and($people->getCell('I4')->getValue())->toBe('0000000000000031')
                 ->and($people->getCell('J4')->getValue())->toBe('0000000000000042')
                 ->and($people->getCell('H4')->getValue())->toBe('Perempuan')
-                ->and($people->getHighestColumn())->toBe('R');
+                ->and($people->getHighestColumn())->toBe('T');
             $guestProof = $orders->getCell('I3')->getHyperlink()->getUrl();
             $links = [];
-            foreach (['O4' => 'ktp', 'P4' => 'kk', 'Q4' => 'passport'] as $cell => $type) {
+            foreach (['O4' => 'ktp', 'P4' => 'kk', 'Q4' => 'passport', 'R4' => 'birth_certificate', 'S4' => 'portrait'] as $cell => $type) {
                 $links[$type] = $people->getCell($cell)->getHyperlink()->getUrl();
                 expect($links[$type])->toContain('/berkas-travel/'.$grant->getKey().'/'.$identity[$type]->getKey().'/'.$identity[$type]->version.'?')
                     ->toContain('signature=');
@@ -552,4 +553,91 @@ test('prunes expired ordinary drafts and orphan objects while retaining protecte
     $this->assertDatabaseMissing('registration_drafts', ['id' => $draft->getKey()]);
     $this->assertDatabaseHas('registration_drafts', ['id' => $old->getKey()]);
     Storage::disk('local')->assertMissing($doc->object_key);
+});
+
+test('reopens verified registrations, updates photos without paying, and preserves each additional payment', function () {
+    createPublicDraft($this, '000085', reward: true);
+    completePublicSlot($this);
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk();
+    $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Initial Synthetic Sender'])->assertOk();
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $reference = $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->json('receipt.reference');
+    $registration = Registration::query()->sole();
+    $originalProof = TripDocument::query()->where('type', 'transfer_proof')->sole();
+    $originalKtp = TripDocument::query()->where('type', 'ktp')->sole();
+    $originalKk = TripDocument::query()->where('type', 'kk')->sole();
+    // Simulate an older submission with no portrait yet.
+    TripDocument::query()->where('type', 'portrait')->delete();
+    $this->withCookie(DraftAccess::COOKIE, '');
+    $verification = ['suffix' => '000085', 'reference' => $reference, 'contact' => '080000000031'];
+    $this->postJson('/daftar/perbarui', [...$verification, 'contact' => '080000000099'])->assertUnprocessable();
+    $this->getJson('/daftar/status')->assertJsonPath('draft', null);
+    $response = $this->postJson('/daftar/perbarui', $verification)->assertCreated()
+        ->assertJsonPath('draft.original_count', 1)->assertJsonPath('draft.participants.0.trip', 'dubai');
+    $this->withCookie(DraftAccess::COOKIE, $response->getCookie(DraftAccess::COOKIE)->getValue());
+    $this->patchJson('/daftar/peserta/1', publicSlotInput('dubai_umrah'))->assertConflict();
+    $this->patchJson('/daftar/peserta', ['count' => 0, 'confirm_removal' => true])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['authority' => true])->assertOk();
+    $this->patchJson('/daftar/peserta/1', [...publicSlotInput(), 'kk_number' => '0000000000000086'])->assertOk();
+    expect(Participant::query()->whereNotNull('registration_id')->sole()->kk_number)->toBe('0000000000000042');
+    uploadPublicPhoto($this, 1, 'kk');
+    $this->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertUnprocessable();
+    uploadPublicPhoto($this, 1, 'portrait');
+    uploadPublicPhoto($this, 1, 'birth_certificate');
+    $this->patchJson('/daftar/langkah', ['slot' => 1, 'step' => 'summary'])->assertOk();
+    ProgramSetting::query()->findOrFail(1)->forceFill(['dubai_price' => 26000000])->saveOrFail();
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 0)
+        ->assertJsonPath('quote.participants.0.payable', 750000);
+    $receipt = $this->postJson('/daftar/kirim', ['confirm' => true, 'signature' => $summary->json('signature')])->assertOk()
+        ->assertJsonPath('receipt.updated', true)->assertJsonPath('receipt.reference', $reference)->assertJsonPath('receipt.payable', false)->json('receipt');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt', $receipt);
+    $this->getJson('/daftar/status')->assertJsonPath('receipt', $receipt);
+    expect($registration->fresh()->payable_total)->toBe(750000)->and($originalKtp->fresh()->version)->toBe($originalKtp->version);
+    expect($originalKk->fresh()->version)->toBe($originalKk->version + 1)
+        ->and(Participant::query()->whereNotNull('registration_id')->sole()->kk_number)->toBe('0000000000000086');
+    $this->assertDatabaseCount('participants', 1);
+    $this->assertDatabaseCount('registrations', 1);
+    $this->postJson('/daftar/baru', ['reference' => $reference])->assertOk();
+    $this->withCookie(DraftAccess::COOKIE, '');
+    $response = $this->postJson('/daftar/perbarui', $verification)->assertCreated();
+    $this->withCookie(DraftAccess::COOKIE, $response->getCookie(DraftAccess::COOKIE)->getValue());
+    $this->patchJson('/daftar/peserta', ['count' => 1, 'confirm_removal' => false])->assertOk();
+    $this->patchJson('/daftar/peserta/2', [...publicSlotInput(), 'name' => 'Synthetic Additional', 'nik' => '0000000000000085', 'passport_number' => '00ABC085'])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['authority' => true])->assertOk();
+    foreach (['ktp', 'kk', 'passport', 'portrait'] as $type) {
+        uploadPublicPhoto($this, 2, $type);
+    }
+    $this->patchJson('/daftar/langkah', ['slot' => 2, 'step' => 'summary'])->assertOk();
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 26000000);
+    $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Additional Synthetic Sender'])->assertOk();
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.reference', $reference)
+        ->assertJsonPath('receipt.payable', true);
+    expect($registration->fresh()->payable_total)->toBe(26750000)
+        ->and($originalProof->fresh()->payment_amount)->toBe(750000)
+        ->and(TripDocument::query()->where('type', 'transfer_proof')->whereKeyNot($originalProof->getKey())->sole()->payment_amount)->toBe(26000000);
+    $this->assertDatabaseCount('participants', 2);
+    $this->assertDatabaseCount('registrations', 1);
+    $this->assertDatabaseCount('registration_updates', 2);
+    $this->assertDatabaseCount('registration_drafts', 0);
+
+    $admin = Admin::query()->create(['phone' => '+10000000000', 'password' => 'SyntheticPassword123!']);
+    $this->actingAs($admin, 'admin')->get(route('admin.registrations.show', $registration->reference))
+        ->assertInertia(fn ($page) => $page->where('proof.amount', 750000)->where('additional_proofs.0.amount', 26000000)
+            ->where('additional_proofs.0.sender', 'Additional Synthetic Sender'));
+    $file = tempnam(sys_get_temp_dir(), 'trip-update-export-');
+    try {
+        file_put_contents($file, $this->post(route('admin.registrations.export'))->assertOk()->streamedContent());
+        $workbook = (new Xlsx)->load($file);
+        $payments = $workbook->getSheetByName('Pembayaran');
+        expect($payments->getCell('C2')->getValue())->toBe(750000)
+            ->and($payments->getCell('C3')->getValue())->toBe(26000000)
+            ->and($payments->getCell('E3')->getValue())->toBe('Additional Synthetic Sender')
+            ->and($payments->getCell('F3')->getHyperlink()->getUrl())->toContain('/berkas-travel/');
+        $workbook->disconnectWorksheets();
+    } finally {
+        unlink($file);
+    }
 });

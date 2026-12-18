@@ -2,12 +2,14 @@
 
 namespace App\Http\Controllers\Registration;
 
+use App\Domain\Admin\AdminPhone;
 use App\Domain\Registration\DraftAccess;
 use App\Domain\Registration\DraftEditor;
 use App\Domain\Registration\Eligibility;
 use App\Domain\Registration\Gender;
 use App\Domain\Registration\Position;
 use App\Domain\Registration\ProgramRules;
+use App\Domain\Registration\RegistrationRevision;
 use App\Domain\Registration\Screening;
 use App\Domain\Registration\Trip;
 use App\Models\ProgramSetting;
@@ -17,6 +19,7 @@ use App\Models\TripDocument;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -28,7 +31,7 @@ final class DraftController
         $pricing = $settings->pricing();
         $draft = DraftAccess::current($request);
         $digest = DraftAccess::digest($request);
-        $submitted = $draft === null && $digest !== null ? Registration::query()->where('submission_token_digest', $digest)->first() : null;
+        $receipt = $draft === null && $digest !== null ? CheckoutController::receiptForToken($digest) : null;
 
         return response()->json([
             'open' => ProgramRules::open($settings),
@@ -41,7 +44,7 @@ final class DraftController
                 'self_funded' => ['dubai' => $pricing->payable(Trip::Dubai, false), 'dubai_umrah' => $pricing->payable(Trip::DubaiUmrah, false)],
             ],
             'draft' => $draft === null ? null : DraftEditor::state($draft),
-            'receipt' => $submitted === null ? null : CheckoutController::receipt($submitted),
+            'receipt' => $receipt,
         ]);
     }
 
@@ -115,7 +118,7 @@ final class DraftController
     public function participants(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'count' => ['required', 'integer', 'min:0', 'max:'.ProgramRules::limit()],
+            'count' => ['required', 'integer', 'min:0'],
             'position' => ['nullable', Rule::enum(Position::class)],
             'confirm_removal' => ['required', 'boolean'],
         ]);
@@ -123,7 +126,7 @@ final class DraftController
         return $this->change($request, function (RegistrationDraft $draft) use ($data): void {
             abort_if($draft->payment_locked_at !== null, 409, 'Jumlah peserta sudah terkunci. Hubungi panitia.');
 
-            if ($draft->reward_allocation === 0) {
+            if ($draft->reward_allocation === 0 && $draft->amends_registration_id === null) {
                 if (empty($data['position'])) {
                     throw ValidationException::withMessages(['position' => 'Pilih posisi pemilik kode.']);
                 }
@@ -149,7 +152,7 @@ final class DraftController
         return $this->change($request, function (RegistrationDraft $draft) use ($slot, $data): void {
             $participant = DraftEditor::slots($draft)->where('slot', $slot)->firstOrFail();
             $trip = isset($data['trip']) ? Trip::from($data['trip']) : null;
-            if ($draft->payment_locked_at !== null && $trip !== $participant->trip) {
+            if (($draft->payment_locked_at !== null || $slot <= $draft->original_count) && $trip !== $participant->trip) {
                 abort(409, 'Pilihan perjalanan sudah terkunci. Hubungi panitia.');
             }
 
@@ -217,12 +220,40 @@ final class DraftController
         $data = $request->validate(['reference' => ['required', 'string', 'max:255']]);
         $digest = DraftAccess::digest($request);
 
-        abort_if($digest !== null && ! Registration::query()
-            ->where('submission_token_digest', $digest)
-            ->where('reference', $data['reference'])
-            ->exists(), 409, 'Sesi pendaftaran telah berubah. Muat ulang halaman untuk melanjutkan.');
+        abort_if($digest !== null && (CheckoutController::receiptForToken($digest)['reference'] ?? null) !== $data['reference'],
+            409, 'Sesi pendaftaran telah berubah. Muat ulang halaman untuk melanjutkan.');
 
         return response()->json(['receipt' => null])->withCookie(cookie()->forget(DraftAccess::COOKIE, '/'));
+    }
+
+    public function amend(Request $request): JsonResponse
+    {
+        $data = $request->validate(['suffix' => ['required', 'string', 'max:255'], 'reference' => ['required', 'string', 'max:255'],
+            'contact' => ['required', 'string', 'max:32']]);
+        ProgramRules::challenge($request, 'draft');
+        $code = ProgramRules::code($data['suffix']);
+        $rateKey = 'trip-amend:'.hash('sha256', $code);
+        abort_if(RateLimiter::tooManyAttempts($rateKey, 8), 429, 'Terlalu banyak percobaan. Coba lagi nanti atau hubungi panitia.');
+        $token = DraftAccess::token();
+        $state = DB::transaction(function () use ($request, $data, $code, $token): ?array {
+            abort_if(DraftAccess::current($request, lock: true) !== null, 409, 'Anda masih memiliki draf.');
+            abort_unless(ProgramRules::open(ProgramSetting::query()->findOrFail(1)), 409, 'Pendaftaran sedang ditutup. Hubungi panitia.');
+            $registration = Registration::query()->where('agency_code', $code)->where('active', true)
+                ->where('reference', strtoupper(trim($data['reference'])))->lockForUpdate()->first();
+            if ($registration === null || AdminPhone::normalize($data['contact']) !== $registration->whatsapp_contact) {
+                return null;
+            }
+            $draft = RegistrationRevision::begin($registration, $token);
+
+            return DraftEditor::state($draft);
+        });
+        if ($state === null) {
+            RateLimiter::hit($rateKey, 3600);
+            abort(422, 'Kode, nomor referensi, atau nomor HP tidak cocok. Hubungi panitia jika lupa.');
+        }
+        RateLimiter::clear($rateKey);
+
+        return response()->json(['draft' => $state], 201)->withCookie(DraftAccess::cookie($request, $token));
     }
 
     /** @param callable(RegistrationDraft): void $operation */

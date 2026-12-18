@@ -7,6 +7,7 @@ use App\Domain\Admin\AdminPhone;
 use App\Domain\Registration\DraftAccess;
 use App\Domain\Registration\DraftEditor;
 use App\Domain\Registration\ProgramRules;
+use App\Domain\Registration\RegistrationRevision;
 use App\Domain\Registration\Screening;
 use App\Models\ProgramSetting;
 use App\Models\Registration;
@@ -87,23 +88,23 @@ final class CheckoutController
     public function submit(Request $request): JsonResponse
     {
         $digest = DraftAccess::digest($request) ?? abort(410, DraftAccess::MISSING);
-        $existing = Registration::query()->where('submission_token_digest', $digest)->first();
+        $existing = self::receiptForToken($digest);
         if ($existing !== null) {
-            return response()->json(['receipt' => self::receipt($existing)]);
+            return response()->json(['receipt' => $existing]);
         }
 
         $request->validate(['confirm' => ['accepted'], 'signature' => ['nullable', 'string', 'size:64']]);
         ProgramRules::challenge($request, 'submit');
 
         try {
-            $registration = DB::transaction(function () use ($request, $digest): Registration {
+            $receipt = DB::transaction(function () use ($request, $digest): array {
                 $draft = DraftAccess::current($request, lock: true);
                 if ($draft === null) {
-                    return Registration::query()->where('submission_token_digest', $digest)->first() ?? abort(410, DraftAccess::MISSING);
+                    return self::receiptForToken($digest) ?? abort(410, DraftAccess::MISSING);
                 }
 
                 $settings = ProgramSetting::query()->sharedLock()->findOrFail(1);
-                $this->ensureEligible($draft);
+                $revision = $this->ensureEligible($draft);
                 $this->ensureReady($draft, $settings);
                 $proof = null;
                 $sender = null;
@@ -135,6 +136,13 @@ final class CheckoutController
 
                 $contact = AdminPhone::normalize($draft->whatsapp_contact ?? '');
                 abort_if($contact === null || $draft->position === null, 422, 'Periksa posisi dan nomor HP.');
+                if ($revision !== null) {
+                    $draft->setAttribute('whatsapp_contact', $contact);
+                    RegistrationRevision::apply($draft, $revision, $quote, $identities, $proof, $sender);
+                    $this->finish($draft, $revision, $settings);
+
+                    return ['reference' => $revision->reference, 'payable' => $quote['total'] > 0, 'updated' => true];
+                }
                 $registration = new Registration;
                 $registration->forceFill([
                     'submission_token_digest' => $digest,
@@ -151,27 +159,38 @@ final class CheckoutController
                         'registration_draft_id' => null, 'draft_input' => null,
                     ])->saveOrFail();
                 }
-                $proof?->forceFill(['registration_draft_id' => null, 'registration_id' => $registration->getKey()])->saveOrFail();
+                $proof?->forceFill(['registration_draft_id' => null, 'registration_id' => $registration->getKey(),
+                    'payment_amount' => $quote['total'], 'payment_account' => $draft->locked_bank_account, 'payment_sender' => $sender])->saveOrFail();
 
-                if (! ProgramRules::open($settings) && $draft->exception_admin_id !== null) {
-                    AdminAudit::record($draft->exception_admin_id, 'payment_draft.exception_used', 'registration', (int) $registration->getKey(), []);
-                }
-                $draft->deleteOrFail();
+                $this->finish($draft, $registration, $settings);
 
-                return $registration;
+                return self::receipt($registration);
             }, attempts: 3);
         } catch (UniqueConstraintViolationException) {
-            $registration = Registration::query()->where('submission_token_digest', $digest)->first();
-            abort_if($registration === null, 409, 'Kode, NIK, atau nomor paspor sudah digunakan. Periksa data atau hubungi panitia.');
+            $receipt = self::receiptForToken($digest);
+            abort_if($receipt === null, 409, 'Kode, NIK, atau nomor paspor sudah digunakan. Periksa data atau hubungi panitia.');
         }
 
-        return response()->json(['receipt' => self::receipt($registration)]);
+        return response()->json(['receipt' => $receipt]);
     }
 
     /** @return array{reference: string, payable: bool} */
     public static function receipt(Registration $registration): array
     {
         return ['reference' => $registration->reference, 'payable' => $registration->payable_total > 0];
+    }
+
+    /** @return array{reference: string, payable: bool, updated?: bool}|null */
+    public static function receiptForToken(string $digest): ?array
+    {
+        $registration = Registration::query()->where('submission_token_digest', $digest)->first();
+        if ($registration !== null) {
+            return self::receipt($registration);
+        }
+        $update = DB::table('registration_updates')->join('registrations', 'registrations.id', '=', 'registration_updates.registration_id')
+            ->where('registration_updates.token_digest', $digest)->first(['registrations.reference', 'registration_updates.payable']);
+
+        return $update === null ? null : ['reference' => $update->reference, 'payable' => (bool) $update->payable, 'updated' => true];
     }
 
     private function saveWithReference(Registration|RegistrationDraft $record, string $column, string $prefix): void
@@ -191,14 +210,27 @@ final class CheckoutController
         }
     }
 
-    private function ensureEligible(RegistrationDraft $draft): void
+    private function finish(RegistrationDraft $draft, Registration $registration, ProgramSetting $settings): void
     {
+        if (! ProgramRules::open($settings) && $draft->exception_admin_id !== null) {
+            AdminAudit::record($draft->exception_admin_id, 'payment_draft.exception_used', 'registration', (int) $registration->getKey(), []);
+        }
+        $draft->deleteOrFail();
+    }
+
+    private function ensureEligible(RegistrationDraft $draft): ?Registration
+    {
+        if ($draft->amends_registration_id !== null) {
+            return RegistrationRevision::current($draft);
+        }
         abort_if(Registration::query()->where('agency_code', $draft->agency_code)->where('active', true)->exists(),
             409, 'Kode ini tidak dapat dipakai. Hubungi panitia.');
         $reward = RewardEligibility::query()->where('agency_code', $draft->agency_code)->sharedLock()->first();
         abort_if($reward?->getKey() !== $draft->reward_eligibility_id || ($reward !== null && (
             $reward->allocation !== $draft->reward_allocation || $reward->owner_name !== $draft->owner_name || $reward->position !== $draft->position
         )), 409, 'Data reward berubah. Hubungi panitia sebelum melanjutkan.');
+
+        return null;
     }
 
     private function canSubmit(RegistrationDraft $draft, ProgramSetting $settings): bool

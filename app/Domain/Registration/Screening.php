@@ -41,9 +41,10 @@ final class Screening
             return;
         }
 
-        if (! self::automaticEnabled()) {
+        $manualPhoto = in_array($document->type, ['portrait', 'birth_certificate'], true);
+        if ($manualPhoto || ! self::automaticEnabled()) {
             $document->forceFill([
-                'ai_status' => 'manual_review', 'ai_reason' => 'provider_disabled',
+                'ai_status' => 'manual_review', 'ai_reason' => $manualPhoto ? 'manual_photo' : 'provider_disabled',
                 'correction_message' => self::MANUAL_MESSAGE, 'ai_checked_at' => now(),
             ])->saveOrFail();
         } elseif (self::expected($document) !== null) {
@@ -83,6 +84,10 @@ final class Screening
             $registration = $document->registration_id ? Registration::query()->find($document->registration_id) : null;
             $quote = $draft->locked_quote ?? $registration?->getAttribute('quote');
             $bankAccount = $draft->locked_bank_account ?? $registration?->getAttribute('bank_account');
+
+            if ($document->payment_amount !== null && $document->payment_account !== null) {
+                return ['amount' => $document->payment_amount, 'account' => $document->payment_account];
+            }
 
             return is_array($quote) && is_string($bankAccount) ? ['amount' => (int) $quote['total'], 'account' => $bankAccount] : null;
         }

@@ -25,6 +25,7 @@ Route::prefix('daftar')->name('registration.')->middleware(PrivateResponse::clas
     Route::get('status', [DraftController::class, 'state'])->middleware('throttle:120,1,trip-state')->name('state');
     Route::post('kode', [DraftController::class, 'eligibility'])->middleware('throttle:15,1,trip-code')->name('eligibility');
     Route::post('draf', [DraftController::class, 'create'])->middleware('throttle:10,1,trip-create')->name('draft.create');
+    Route::post('perbarui', [DraftController::class, 'amend'])->middleware('throttle:8,1,trip-amend')->name('draft.amend');
     Route::patch('peserta', [DraftController::class, 'participants'])->middleware('throttle:60,1,trip-count');
     Route::patch('peserta/{slot}', [DraftController::class, 'save'])->whereNumber('slot')->middleware('throttle:120,1,trip-save');
     Route::patch('langkah', [DraftController::class, 'navigate'])->middleware('throttle:60,1,trip-step');

@@ -2,6 +2,7 @@
 
 namespace App\Domain\Admin;
 
+use App\Domain\Registration\DraftEditor;
 use App\Domain\Registration\Gender;
 use App\Domain\Registration\Trip;
 use App\Models\Participant;
@@ -27,10 +28,11 @@ final class RegistrationExport
         $workbook = new Spreadsheet;
         $registrations = $workbook->getActiveSheet()->setTitle('Pendaftaran');
         $participants = $workbook->createSheet()->setTitle('Peserta');
+        $payments = $workbook->createSheet()->setTitle('Pembayaran');
         self::header($registrations, [
             'Referensi' => 24, 'Kode AZHR' => 18, 'Pemilik' => 30, 'Posisi' => 12, 'Nomor HP' => 22,
             'Total biaya (Rp)' => 22, 'Rekening tujuan' => 42, 'Nama pemilik rekening pengirim' => 36,
-            'Bukti transfer' => 20, 'Pemeriksaan bukti' => 24, 'Status' => 16,
+            'Bukti transfer awal' => 22, 'Pemeriksaan bukti' => 24, 'Status' => 16,
             'Tautan berlaku sampai (WIB)' => 30,
         ]);
         self::header($participants, [
@@ -38,10 +40,14 @@ final class RegistrationExport
             'Nama peserta' => 30, 'Peran peserta' => 18, 'Kategori' => 20, 'Perjalanan' => 20, 'Jenis kelamin' => 18,
             'NIK' => 22, 'Nomor KK' => 22, 'Nomor paspor' => 20, 'Harga (Rp)' => 18, 'Subsidi (Rp)' => 18,
             'Biaya peserta (Rp)' => 22, 'Foto KTP' => 16, 'Foto KK' => 16, 'Foto paspor' => 16,
+            'Foto akta kelahiran' => 24, 'Pas foto' => 16,
             'Tautan berlaku sampai (WIB)' => 30,
         ]);
+        self::header($payments, ['Referensi' => 24, 'Kode AZHR' => 18, 'Nominal (Rp)' => 22,
+            'Rekening tujuan' => 30, 'Nama pemilik rekening pengirim' => 36, 'Bukti transfer' => 20,
+            'Pemeriksaan bukti' => 24, 'Tautan berlaku sampai (WIB)' => 30]);
 
-        $registrationRow = $participantRow = 2;
+        $registrationRow = $participantRow = $paymentRow = 2;
         $expiry = $grant->expires_at->setTimezone('Asia/Jakarta')->format('d/m/Y H:i');
         $ids = RegistrationQueries::filter($filters)
             ->orderByRaw("length(ltrim(substring(agency_code from 5), '0'))")
@@ -55,9 +61,10 @@ final class RegistrationExport
             $people = Participant::query()->whereIn('registration_id', $chunk)->orderBy('slot')->get();
             $peopleByRegistration = $people->groupBy('registration_id');
             $identityPhotos = TripDocument::query()->whereIn('participant_id', $people->modelKeys())
-                ->whereIn('type', ['ktp', 'kk', 'passport'])->get()->groupBy('participant_id');
+                ->whereIn('type', DraftEditor::TYPES)->get()->groupBy('participant_id');
             $proofs = TripDocument::query()->whereIn('registration_id', $entries->modelKeys())
-                ->where('type', 'transfer_proof')->get()->keyBy('registration_id');
+                ->where('type', 'transfer_proof')->orderBy('id')->get();
+            $proofsByRegistration = $proofs->groupBy('registration_id');
             $reviews = DB::table('document_reviews')->whereIn('document_id', $proofs->modelKeys())->get()->keyBy('document_id');
 
             foreach ($chunk as $id) {
@@ -65,16 +72,30 @@ final class RegistrationExport
                 if ($entry === null) {
                     continue;
                 }
-                $proof = $proofs->get($entry->getKey());
-                $review = $proof === null ? null : $reviews->get($proof->getKey());
+                $entryProofs = $proofsByRegistration->get($entry->getKey(), collect());
+                $proof = $entryProofs->first();
+                $allReviewed = $entryProofs->every(function (TripDocument $paymentProof) use ($reviews): bool {
+                    $review = $reviews->get($paymentProof->getKey());
+
+                    return $review && $review->checked && (int) $review->document_version === $paymentProof->version;
+                });
                 self::row($registrations, $registrationRow, [
                     $entry->reference, $entry->agency_code, $entry->owner_name, $entry->position->value,
                     $entry->whatsapp_contact, $entry->payable_total, $entry->bank_account, $entry->transfer_sender_name,
                     null, $proof === null ? null : (
-                        $review && $review->checked && (int) $review->document_version === $proof->version ? 'Sudah diperiksa' : 'Belum diperiksa'
+                        $allReviewed ? 'Sudah diperiksa' : 'Belum diperiksa'
                     ), $entry->active ? 'Aktif' : 'Dibatalkan', $expiry,
                 ]);
                 self::documentLink($registrations, 'I'.$registrationRow++, $grant, $proof);
+
+                foreach ($entryProofs as $paymentProof) {
+                    $paymentReview = $reviews->get($paymentProof->getKey());
+                    self::row($payments, $paymentRow, [$entry->reference, $entry->agency_code,
+                        $paymentProof->payment_amount ?? $entry->payable_total, $paymentProof->payment_account ?? $entry->bank_account,
+                        $paymentProof->payment_sender ?? $entry->transfer_sender_name, null,
+                        $paymentReview && $paymentReview->checked && (int) $paymentReview->document_version === $paymentProof->version ? 'Sudah diperiksa' : 'Belum diperiksa', $expiry]);
+                    self::documentLink($payments, 'F'.$paymentRow++, $grant, $paymentProof);
+                }
 
                 $amounts = array_column($entry->quote['participants'] ?? [], null, 'slot');
                 foreach ($peopleByRegistration->get($entry->getKey(), []) as $person) {
@@ -91,10 +112,10 @@ final class RegistrationExport
                         Gender::tryFrom($person->gender ?? '')?->label(),
                         $person->nik, $person->kk_number, $person->passport_number,
                         $cost['full_price'] ?? null, $cost['subsidy'] ?? null, $cost['payable'] ?? null,
-                        null, null, null, $expiry,
+                        null, null, null, null, null, $expiry,
                     ]);
                     $photos = $identityPhotos->get($person->getKey());
-                    foreach (['O' => 'ktp', 'P' => 'kk', 'Q' => 'passport'] as $column => $type) {
+                    foreach (['O' => 'ktp', 'P' => 'kk', 'Q' => 'passport', 'R' => 'birth_certificate', 'S' => 'portrait'] as $column => $type) {
                         self::documentLink($participants, $column.$participantRow, $grant, $photos?->firstWhere('type', $type));
                     }
                     $participantRow++;
@@ -103,7 +124,8 @@ final class RegistrationExport
         }
 
         $registrations->setAutoFilter('A1:L'.($registrationRow - 1));
-        $participants->setAutoFilter('A1:R'.($participantRow - 1));
+        $participants->setAutoFilter('A1:T'.($participantRow - 1));
+        $payments->setAutoFilter('A1:H'.($paymentRow - 1));
 
         $file = tmpfile();
         if ($file === false) {

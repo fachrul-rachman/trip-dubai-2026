@@ -14,7 +14,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $whatsapp_contact
  * @property int $reward_allocation
  * @property int $payable_total
- * @property array<string, mixed> $quote
+ * @property array{participants?: list<array{slot: int, category: string, trip: string, full_price: int, subsidy: int, payable: int}>, total?: int, bank_name?: string|null, bank_holder?: string|null, deadline?: string|null, support?: string|null} $quote
  * @property string|null $bank_account
  * @property string|null $transfer_sender_name
  * @property bool $active

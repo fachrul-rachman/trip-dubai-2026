@@ -5,6 +5,7 @@ namespace App\Domain\Registration;
 use App\Domain\Admin\AdminPhone;
 use App\Models\Participant;
 use App\Models\ProgramSetting;
+use App\Models\Registration;
 use App\Models\RegistrationDraft;
 use App\Models\TripDocument;
 use Illuminate\Database\Eloquent\Builder;
@@ -14,7 +15,9 @@ use InvalidArgumentException;
 
 final class DraftEditor
 {
-    public const TYPES = ['ktp', 'kk', 'passport'];
+    public const REQUIRED_TYPES = ['ktp', 'kk', 'passport', 'portrait'];
+
+    public const TYPES = [...self::REQUIRED_TYPES, 'birth_certificate'];
 
     /** @return Builder<Participant> */
     public static function slots(RegistrationDraft $draft): Builder
@@ -52,13 +55,13 @@ final class DraftEditor
     public static function ready(Participant $participant, bool $verified = false): bool
     {
         return $participant->trip !== null && self::identity($participant) !== null
-            && self::documentQuery($participant, $verified)->count() === count(self::TYPES);
+            && self::documentQuery($participant, $verified)->count() === count(self::REQUIRED_TYPES);
     }
 
     /** @return Builder<TripDocument> */
     private static function documentQuery(Participant $participant, bool $verified): Builder
     {
-        $query = TripDocument::query()->where('participant_id', $participant->getKey())->whereIn('type', self::TYPES);
+        $query = TripDocument::query()->where('participant_id', $participant->getKey())->whereIn('type', self::REQUIRED_TYPES);
 
         return $verified ? $query->whereIn('ai_status', ['valid', 'manual_review']) : $query;
     }
@@ -66,7 +69,7 @@ final class DraftEditor
     public static function resize(RegistrationDraft $draft, int $selfFunded, bool $confirmRemoval): void
     {
         $total = $draft->reward_allocation + $selfFunded;
-        if ($total < 1 || $total > ProgramRules::limit()) {
+        if ($total < max(1, $draft->original_count) || $total > max(ProgramRules::limit(), $draft->original_count)) {
             throw ValidationException::withMessages(['count' => 'Periksa jumlah peserta atau hubungi panitia.']);
         }
 
@@ -122,12 +125,30 @@ final class DraftEditor
             throw ValidationException::withMessages(['draft' => 'Periksa kembali jumlah peserta.']);
         }
 
+        if ($draft->amends_registration_id !== null) {
+            $original = Registration::query()->findOrFail($draft->amends_registration_id);
+            $oldLines = $original->quote['participants'] ?? [];
+            abort_unless(count($oldLines) === $draft->original_count, 409, 'Rincian biaya sebelumnya perlu diperiksa panitia.');
+            $additionalTrips = array_slice($trips, $draft->original_count);
+            if ($additionalTrips === []) {
+                return ['participants' => $oldLines, 'total' => 0];
+            }
+            $additional = $settings->pricing()->quote($additionalTrips, 0);
+            abort_if($additional['total'] > PHP_INT_MAX - $original->payable_total, 409, 'Jumlah biaya perlu diperiksa panitia.');
+            foreach ($additional['participants'] as $line) {
+                $line['slot'] += $draft->original_count;
+                $oldLines[] = $line;
+            }
+
+            return ['participants' => $oldLines, 'total' => $additional['total']];
+        }
+
         return $settings->pricing()->quote($trips, $draft->reward_allocation);
     }
 
     private static function validParticipantCount(RegistrationDraft $draft, int $count): bool
     {
-        return $count > 0 && $count >= $draft->reward_allocation && $count <= ProgramRules::limit();
+        return $count > 0 && $count >= max($draft->reward_allocation, $draft->original_count) && $count <= max(ProgramRules::limit(), $draft->original_count);
     }
 
     /** @return array<string, mixed> */
@@ -146,6 +167,7 @@ final class DraftEditor
             'position' => $draft->position?->value,
             'contact' => $draft->whatsapp_contact ?? '',
             'allocation' => $draft->reward_allocation,
+            'original_count' => $draft->original_count,
             'cursor' => $draft->cursor,
             'step' => $draft->step,
             'expires_at' => $draft->expires_at->toIso8601String(),
@@ -174,7 +196,7 @@ final class DraftEditor
             'category' => $participant->category,
             'trip' => $participant->trip?->value,
             'data' => self::data($participant),
-            'complete' => $participant->trip !== null && self::identity($participant) !== null && $documents->count() === count(self::TYPES),
+            'complete' => $participant->trip !== null && self::identity($participant) !== null && $documents->whereIn('type', self::REQUIRED_TYPES)->count() === count(self::REQUIRED_TYPES),
             'documents' => $documents->mapWithKeys(fn (TripDocument $document) => [$document->type => self::documentState($document)])->all(),
         ];
     }
