@@ -808,20 +808,40 @@ export default function Registration() {
                                 Nomor referensi{' '}
                                 <strong>{state.receipt.reference}</strong>
                             </p>
-                            <button
-                                type="button"
-                                className="admin-button admin-secondary"
-                                onClick={() =>
-                                    void copy(state.receipt!.reference)
-                                }
-                            >
-                                <Copy size={18} /> Salin referensi
-                            </button>
                             {state.receipt.payable && (
                                 <p>
                                     Panitia akan memeriksa bukti transfer Anda.
                                 </p>
                             )}
+                            <div className="flex flex-wrap gap-3">
+                                <button
+                                    type="button"
+                                    className="admin-button admin-secondary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                        void copy(state.receipt!.reference)
+                                    }
+                                >
+                                    <Copy size={18} /> Salin referensi
+                                </button>
+                                <button
+                                    type="button"
+                                    className="admin-button admin-primary"
+                                    disabled={busy}
+                                    onClick={() =>
+                                        void run(async () => {
+                                            await request('baru', 'POST', {
+                                                reference:
+                                                    state.receipt!.reference,
+                                            });
+                                            window.location.assign('/daftar');
+                                        })
+                                    }
+                                >
+                                    <Plus size={18} aria-hidden="true" /> Buat
+                                    pendaftaran baru
+                                </button>
+                            </div>
                         </Panel>
                     )}
                     {state && !state.receipt && !draft && (

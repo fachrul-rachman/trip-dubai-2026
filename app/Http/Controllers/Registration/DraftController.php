@@ -212,6 +212,19 @@ final class DraftController
         return response()->json(['draft' => null])->withCookie(cookie()->forget(DraftAccess::COOKIE, '/'));
     }
 
+    public function startNew(Request $request): JsonResponse
+    {
+        $data = $request->validate(['reference' => ['required', 'string', 'max:255']]);
+        $digest = DraftAccess::digest($request);
+
+        abort_if($digest !== null && ! Registration::query()
+            ->where('submission_token_digest', $digest)
+            ->where('reference', $data['reference'])
+            ->exists(), 409, 'Sesi pendaftaran telah berubah. Muat ulang halaman untuk melanjutkan.');
+
+        return response()->json(['receipt' => null])->withCookie(cookie()->forget(DraftAccess::COOKIE, '/'));
+    }
+
     /** @param callable(RegistrationDraft): void $operation */
     private function change(Request $request, callable $operation): JsonResponse
     {

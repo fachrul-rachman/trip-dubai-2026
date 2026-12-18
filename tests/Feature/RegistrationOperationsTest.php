@@ -263,6 +263,32 @@ test('charges Dubai reward the difference and requires proof for the locked amou
     expect(Registration::query()->sole()->payable_total)->toBe(750000);
 });
 
+test('starts a new registration after a completed booking without affecting either record', function () {
+    ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25750000])->saveOrFail();
+    createPublicDraft($this, '000078', reward: true);
+    completePublicSlot($this);
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk();
+    $reference = $this->postJson('/daftar/kirim', ['confirm' => true, 'signature' => $summary->json('signature')])
+        ->assertOk()->json('receipt.reference');
+
+    $this->postJson('/daftar/baru', ['reference' => 'AMG-OTHER'])->assertConflict();
+    $this->getJson('/daftar/status')->assertJsonPath('receipt.reference', $reference);
+    $this->postJson('/daftar/baru', ['reference' => $reference])->assertOk()
+        ->assertJsonPath('receipt', null)->assertCookieExpired(DraftAccess::COOKIE);
+    $this->withCookie(DraftAccess::COOKIE, '')->getJson('/daftar/status')
+        ->assertJsonPath('receipt', null)->assertJsonPath('draft', null);
+    $this->postJson('/daftar/kode', ['suffix' => '000078'])
+        ->assertOk()->assertJsonPath('status', 'already_registered');
+    $this->postJson('/daftar/draf', ['suffix' => '000078', 'confirm_self_funded' => false])->assertConflict();
+
+    createPublicDraft($this, '000079');
+    $this->postJson('/daftar/baru', ['reference' => $reference])->assertConflict();
+    $this->getJson('/daftar/status')->assertJsonPath('draft.code', 'AZHR000079')->assertJsonPath('receipt', null);
+    $this->assertDatabaseHas('registrations', ['reference' => $reference, 'active' => true]);
+    $this->assertDatabaseCount('participants', 2);
+    $this->assertDatabaseCount('documents', 3);
+});
+
 test('allows extra participants to be added before reward slots are complete and keeps only the reward slots by default', function () {
     createPublicDraft($this, '000074', true, 2);
     $this->getJson('/daftar/status')->assertJsonCount(2, 'draft.participants');

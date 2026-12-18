@@ -31,6 +31,7 @@ Route::prefix('daftar')->name('registration.')->middleware(PrivateResponse::clas
     Route::post('pembayaran', [CheckoutController::class, 'lock'])->middleware('throttle:15,1,trip-lock');
     Route::patch('pembayaran/pengirim', [CheckoutController::class, 'saveTransferSender'])->middleware('throttle:60,1,trip-sender');
     Route::post('kirim', [CheckoutController::class, 'submit'])->middleware('throttle:15,1,trip-submit');
+    Route::post('baru', [DraftController::class, 'startNew'])->middleware('throttle:10,1,trip-new')->name('new');
     Route::get('pulihkan', [ProtectedDraftsController::class, 'page'])->middleware('throttle:15,1,trip-recover-page')->name('recover.page');
     Route::post('pulihkan', [ProtectedDraftsController::class, 'recover'])->middleware('throttle:8,1,trip-recover')->name('recover.use');
 });
