@@ -456,8 +456,12 @@ test('exports sorted bookings with revocable 90 day travel photo links', functio
                 ->and($people->getCell('I4')->getValue())->toBe('0000000000000031')
                 ->and($people->getCell('J4')->getValue())->toBe('0000000000000042')
                 ->and($people->getCell('H4')->getValue())->toBe('Perempuan')
-                ->and($people->getHighestColumn())->toBe('T');
+                ->and($people->getCell('U1')->getValue())->toBe('Bukti transfer')
+                ->and($people->getCell('U2')->getValue())->toBeNull()
+                ->and($people->getCell('U3')->getValue())->toBeNull()
+                ->and($people->getHighestColumn())->toBe('U');
             $guestProof = $orders->getCell('I3')->getHyperlink()->getUrl();
+            expect($people->getCell('U4')->getHyperlink()->getUrl())->toBe($guestProof);
             $links = [];
             foreach (['O4' => 'ktp', 'P4' => 'kk', 'Q4' => 'passport', 'R4' => 'birth_certificate', 'S4' => 'portrait'] as $cell => $type) {
                 $links[$type] = $people->getCell($cell)->getHyperlink()->getUrl();
@@ -633,10 +637,17 @@ test('reopens verified registrations, updates photos without paying, and preserv
         file_put_contents($file, $this->post(route('admin.registrations.export'))->assertOk()->streamedContent());
         $workbook = (new Xlsx)->load($file);
         $payments = $workbook->getSheetByName('Pembayaran');
+        $people = $workbook->getSheetByName('Peserta');
         expect($payments->getCell('C2')->getValue())->toBe(750000)
             ->and($payments->getCell('C3')->getValue())->toBe(26000000)
             ->and($payments->getCell('E3')->getValue())->toBe('Additional Synthetic Sender')
             ->and($payments->getCell('F3')->getHyperlink()->getUrl())->toContain('/berkas-travel/');
+        expect($people->getCell('U1')->getValue())->toBe('Bukti transfer')
+            ->and($people->getCell('V1')->getValue())->toBe('Bukti transfer tambahan 1')
+            ->and($people->getCell('U2')->getHyperlink()->getUrl())->toBe($payments->getCell('F2')->getHyperlink()->getUrl())
+            ->and($people->getCell('U3')->getHyperlink()->getUrl())->toBe($payments->getCell('F2')->getHyperlink()->getUrl())
+            ->and($people->getCell('V2')->getHyperlink()->getUrl())->toBe($payments->getCell('F3')->getHyperlink()->getUrl())
+            ->and($people->getCell('V3')->getHyperlink()->getUrl())->toBe($payments->getCell('F3')->getHyperlink()->getUrl());
         $workbook->disconnectWorksheets();
     } finally {
         unlink($file);

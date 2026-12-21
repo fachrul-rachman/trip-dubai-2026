@@ -11,6 +11,7 @@ use App\Models\RegistrationExportGrant;
 use App\Models\TripDocument;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\URL;
+use PhpOffice\PhpSpreadsheet\Cell\Coordinate;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
@@ -35,19 +36,21 @@ final class RegistrationExport
             'Bukti transfer awal' => 22, 'Pemeriksaan bukti' => 24, 'Status' => 16,
             'Tautan berlaku sampai (WIB)' => 30,
         ]);
-        self::header($participants, [
+        $participantColumns = [
             'Referensi' => 24, 'Kode AZHR' => 18, 'Peserta ke-' => 14,
             'Nama peserta' => 30, 'Peran peserta' => 18, 'Kategori' => 20, 'Perjalanan' => 20, 'Jenis kelamin' => 18,
             'NIK' => 22, 'Nomor KK' => 22, 'Nomor paspor' => 20, 'Harga (Rp)' => 18, 'Subsidi (Rp)' => 18,
             'Biaya peserta (Rp)' => 22, 'Foto KTP' => 16, 'Foto KK' => 16, 'Foto paspor' => 16,
             'Foto akta kelahiran' => 24, 'Pas foto' => 16,
             'Tautan berlaku sampai (WIB)' => 30,
-        ]);
+        ];
         self::header($payments, ['Referensi' => 24, 'Kode AZHR' => 18, 'Nominal (Rp)' => 22,
             'Rekening tujuan' => 30, 'Nama pemilik rekening pengirim' => 36, 'Bukti transfer' => 20,
             'Pemeriksaan bukti' => 24, 'Tautan berlaku sampai (WIB)' => 30]);
 
         $registrationRow = $participantRow = $paymentRow = 2;
+        $firstProofColumn = count($participantColumns) + 1;
+        $maxProofs = 1;
         $expiry = $grant->expires_at->setTimezone('Asia/Jakarta')->format('d/m/Y H:i');
         $ids = RegistrationQueries::filter($filters)
             ->orderByRaw("length(ltrim(substring(agency_code from 5), '0'))")
@@ -72,7 +75,8 @@ final class RegistrationExport
                 if ($entry === null) {
                     continue;
                 }
-                $entryProofs = $proofsByRegistration->get($entry->getKey(), collect());
+                $entryProofs = $proofsByRegistration->get($entry->getKey(), collect())->values();
+                $maxProofs = max($maxProofs, $entryProofs->count());
                 $proof = $entryProofs->first();
                 $allReviewed = $entryProofs->every(function (TripDocument $paymentProof) use ($reviews): bool {
                     $review = $reviews->get($paymentProof->getKey());
@@ -118,13 +122,22 @@ final class RegistrationExport
                     foreach (['O' => 'ktp', 'P' => 'kk', 'Q' => 'passport', 'R' => 'birth_certificate', 'S' => 'portrait'] as $column => $type) {
                         self::documentLink($participants, $column.$participantRow, $grant, $photos?->firstWhere('type', $type));
                     }
+                    foreach ($entryProofs as $index => $paymentProof) {
+                        $column = Coordinate::stringFromColumnIndex($firstProofColumn + $index);
+                        self::documentLink($participants, $column.$participantRow, $grant, $paymentProof);
+                    }
                     $participantRow++;
                 }
             }
         }
 
+        for ($index = 0; $index < $maxProofs; $index++) {
+            $participantColumns[$index === 0 ? 'Bukti transfer' : 'Bukti transfer tambahan '.$index] = 28;
+        }
+        self::header($participants, $participantColumns);
+
         $registrations->setAutoFilter('A1:L'.($registrationRow - 1));
-        $participants->setAutoFilter('A1:T'.($participantRow - 1));
+        $participants->setAutoFilter('A1:'.$participants->getHighestColumn().($participantRow - 1));
         $payments->setAutoFilter('A1:H'.($paymentRow - 1));
 
         $file = tmpfile();
