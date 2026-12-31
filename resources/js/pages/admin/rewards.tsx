@@ -280,6 +280,10 @@ function EditReward({
             >
                 Edit penerima {reward.agency_code}
             </h3>
+            <p className="text-sm text-slate-700">
+                Untuk pendaftaran aktif, jatah reward dapat dinaikkan. Peserta
+                biaya mandiri dikonversi sesuai urutan peserta.
+            </p>
             <RewardForm reward={reward} onDone={onDone} />
         </section>
     );

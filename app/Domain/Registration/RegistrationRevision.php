@@ -2,6 +2,7 @@
 
 namespace App\Domain\Registration;
 
+use App\Domain\Admin\AdminAudit;
 use App\Domain\Admin\RegistrationQueries;
 use App\Models\Participant;
 use App\Models\Registration;
@@ -42,7 +43,45 @@ final class RegistrationRevision
             }
         }
 
+        if ($draft->reward_allocation > $draft->original_count) {
+            DraftEditor::resize($draft, 0, false);
+            $draft->forceFill(['cursor' => $draft->original_count + 1])->saveOrFail();
+        }
+
         return $draft;
+    }
+
+    public static function increaseRewardAllocation(Registration $registration, int $allocation, int $adminId): void
+    {
+        $digest = self::digest($registration);
+        $draft = RegistrationDraft::query()->where('amends_registration_id', $registration->getKey())
+            ->whereNull('payment_locked_at')->where('expires_at', '>', now())->where('original_digest', $digest)
+            ->lockForUpdate()->first();
+        $previous = $registration->reward_allocation;
+        $converted = RegistrationQueries::participants($registration)->where('slot', '<=', $allocation)
+            ->where('category', 'self_funded')->get();
+        foreach ($converted as $participant) {
+            $participant->forceFill(['category' => 'reward'])->saveOrFail();
+            AdminAudit::record($adminId, 'registration.reward_converted', 'participant', (int) $participant->getKey(), ['category']);
+        }
+
+        $quote = $registration->quote;
+        $convertedSlots = $converted->pluck('slot')->all();
+        foreach ($quote['participants'] ?? [] as $index => $line) {
+            if (in_array($line['slot'], $convertedSlots, true)) {
+                $quote['participants'][$index]['category'] = 'reward';
+            }
+        }
+        $registration->forceFill(['reward_allocation' => $allocation, 'quote' => $quote])->saveOrFail();
+        AdminAudit::record($adminId, 'registration.reward_allocation_increased', 'registration', (int) $registration->getKey(),
+            ['reward_allocation'], "$previous → $allocation");
+
+        if ($draft !== null) {
+            DraftEditor::slots($draft)->where('slot', '<=', $allocation)->where('category', 'self_funded')->update(['category' => 'reward']);
+            $count = DraftEditor::slots($draft)->count();
+            $draft->forceFill(['reward_allocation' => $allocation, 'original_digest' => self::digest($registration->refresh())])->saveOrFail();
+            DraftEditor::resize($draft, max(0, $count - $allocation), false);
+        }
     }
 
     public static function current(RegistrationDraft $draft): Registration

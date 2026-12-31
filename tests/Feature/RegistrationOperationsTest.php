@@ -1,5 +1,6 @@
 <?php
 
+use App\Domain\Admin\RewardImport;
 use App\Domain\Registration\DraftAccess;
 use App\Domain\Registration\Screening;
 use App\Jobs\ScreenTripDocument;
@@ -652,4 +653,69 @@ test('reopens verified registrations, updates photos without paying, and preserv
     } finally {
         unlink($file);
     }
+});
+
+test('increases submitted reward allocation, converts existing slots, and charges only the new reward slot', function () {
+    createPublicDraft($this, '000097', reward: true, allocation: 2);
+    $this->patchJson('/daftar/peserta', ['count' => 1, 'confirm_removal' => false])->assertOk();
+    $this->postJson('/daftar/persetujuan', ['authority' => true])->assertOk();
+    $fill = function (int $slot): void {
+        $this->patchJson("/daftar/peserta/$slot", [...publicSlotInput(), 'name' => "Synthetic Person $slot",
+            'nik' => sprintf('%016d', $slot), 'passport_number' => "00REWARD$slot"])->assertOk();
+        foreach (['ktp', 'kk', 'passport', 'portrait'] as $type) {
+            uploadPublicPhoto($this, $slot, $type);
+        }
+    };
+    $fill(1);
+    $fill(2);
+    $fill(3);
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 27250000);
+    $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Synthetic First Transfer'])->assertOk();
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $reference = $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->json('receipt.reference');
+    $originalProof = TripDocument::query()->where('type', 'transfer_proof')->sole();
+    $reward = RewardEligibility::query()->sole();
+    $registration = Registration::query()->sole();
+    $third = Participant::query()->where('slot', 3)->sole();
+    $admin = Admin::query()->create(['phone' => '+10000000000', 'password' => 'SyntheticPassword123!']);
+    $this->actingAs($admin, 'admin');
+    $increase = fn (int $allocation) => $this->patch(route('admin.rewards.update', $reward), [
+        'suffix' => '000097', 'owner_name' => $reward->owner_name, 'position' => $reward->position->value,
+        'allocation' => $allocation, 'revision' => RewardImport::revision($reward->fresh()),
+    ]);
+    $increase(3)->assertRedirect()->assertSessionHasNoErrors();
+    expect($registration->fresh()->reward_allocation)->toBe(3)->and($third->fresh()->category)->toBe('reward')
+        ->and($registration->fresh()->quote['participants'][2]['payable'])->toBe(25750000)
+        ->and($originalProof->fresh()->payment_amount)->toBe(27250000);
+    $this->assertDatabaseHas('audit_events', ['admin_id' => $admin->id, 'action' => 'registration.reward_converted', 'subject_id' => $third->getKey()]);
+    $this->assertDatabaseCount('registrations', 1);
+    $increase(2)->assertSessionHasErrors('revision');
+    $increase(11)->assertSessionHasErrors('revision');
+
+    $this->withCookie(DraftAccess::COOKIE, '');
+    $verification = ['suffix' => '000097', 'contact' => publicSlotInput()['contact']];
+    $response = $this->postJson('/daftar/perbarui', $verification)->assertCreated()
+        ->assertJsonCount(3, 'draft.participants')->assertJsonPath('draft.participants.2.category', 'reward');
+    $this->withCookie(DraftAccess::COOKIE, $response->getCookie(DraftAccess::COOKIE)->getValue());
+    $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 0);
+    $increase(4)->assertRedirect()->assertSessionHasNoErrors();
+    $this->getJson('/daftar/status')->assertJsonCount(4, 'draft.participants')->assertJsonPath('draft.participants.3.category', 'reward');
+    $this->postJson('/daftar/persetujuan', ['authority' => true])->assertOk();
+    $fill(4);
+    $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 750000)
+        ->assertJsonPath('quote.participants.3.category', 'reward');
+    $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
+    $increase(5)->assertSessionHasErrors('revision');
+    expect($reward->fresh()->allocation)->toBe(4);
+    $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Synthetic Second Transfer'])->assertOk();
+    uploadPublicPhoto($this, 0, 'transfer_proof');
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.reference', $reference);
+    expect(Participant::query()->where('category', 'reward')->count())->toBe(4)
+        ->and($registration->fresh()->payable_total)->toBe(28000000)
+        ->and(TripDocument::query()->where('type', 'transfer_proof')->orderBy('id')->pluck('payment_amount')->all())->toBe([27250000, 750000]);
+
+    $increase(5)->assertRedirect()->assertSessionHasNoErrors();
+    $this->withCookie(DraftAccess::COOKIE, '')->postJson('/daftar/perbarui', $verification)->assertCreated()
+        ->assertJsonCount(5, 'draft.participants')->assertJsonPath('draft.cursor', 5)->assertJsonPath('draft.participants.4.category', 'reward');
 });

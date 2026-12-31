@@ -133,7 +133,7 @@ final class DraftEditor
             if ($additionalTrips === []) {
                 return ['participants' => $oldLines, 'total' => 0];
             }
-            $additional = $settings->pricing()->quote($additionalTrips, 0);
+            $additional = $settings->pricing()->quote($additionalTrips, max(0, $draft->reward_allocation - $draft->original_count));
             abort_if($additional['total'] > PHP_INT_MAX - $original->payable_total, 409, 'Jumlah biaya perlu diperiksa panitia.');
             foreach ($additional['participants'] as $line) {
                 $line['slot'] += $draft->original_count;

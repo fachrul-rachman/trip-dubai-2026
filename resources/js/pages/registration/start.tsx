@@ -630,7 +630,7 @@ export default function Registration() {
     const originalCount = draft?.original_count ?? 0;
     const minCount =
         originalCount > 0
-            ? originalCount - (draft?.allocation ?? 0)
+            ? Math.max(0, originalCount - (draft?.allocation ?? 0))
             : isReward
               ? 0
               : 1;
@@ -1151,6 +1151,15 @@ export default function Registration() {
                                 <Panel
                                     title={`Peserta ${slot} dari ${draft.participants.length}`}
                                 >
+                                    {originalCount > 0 &&
+                                        draft.allocation > originalCount && (
+                                            <p className="text-sky-900">
+                                                Lengkapi{' '}
+                                                {draft.allocation -
+                                                    originalCount}{' '}
+                                                jatah peserta reward baru.
+                                            </p>
+                                        )}
                                     <div
                                         className="flex flex-wrap gap-2"
                                         aria-label="Daftar peserta"

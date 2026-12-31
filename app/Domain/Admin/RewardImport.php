@@ -4,6 +4,10 @@ namespace App\Domain\Admin;
 
 use App\Domain\Registration\AgencyCode;
 use App\Domain\Registration\Position;
+use App\Domain\Registration\ProgramRules;
+use App\Domain\Registration\RegistrationRevision;
+use App\Models\Registration;
+use App\Models\RegistrationDraft;
 use App\Models\RewardEligibility;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -95,7 +99,24 @@ final class RewardImport
             }
 
             if ($this->protectedCodes([$previous['agency_code'], $data['agency_code']]) !== []) {
-                throw new InvalidArgumentException('Kode terhubung ke draf pembayaran atau pendaftaran yang sudah dikirim.');
+                if (RegistrationDraft::query()->whereIn('agency_code', [$previous['agency_code'], $data['agency_code']])
+                    ->whereNotNull('payment_locked_at')->exists()) {
+                    throw new InvalidArgumentException('Selesaikan draf pembayaran yang sudah terkunci sebelum mengedit data reward.');
+                }
+                $registration = Registration::query()->where('agency_code', $previous['agency_code'])
+                    ->where('reward_eligibility_id', $current->getKey())->where('active', true)->lockForUpdate()->first();
+                if ($registration === null) {
+                    throw new InvalidArgumentException('Kode terhubung ke pendaftaran yang sudah dikirim.');
+                }
+                if ($data['allocation'] <= max($previous['allocation'], $registration->reward_allocation) || [
+                    ...$previous, 'allocation' => $data['allocation'],
+                ] !== $data) {
+                    throw new InvalidArgumentException('Untuk kode yang sudah terdaftar, hanya penambahan jatah reward yang diizinkan.');
+                }
+                if ($data['allocation'] > ProgramRules::limit()) {
+                    throw new InvalidArgumentException('Jatah reward melebihi batas jumlah peserta.');
+                }
+                RegistrationRevision::increaseRewardAllocation($registration, $data['allocation'], $adminId);
             }
             if ($previous['agency_code'] !== $data['agency_code'] && RewardEligibility::query()->where('agency_code', $data['agency_code'])->exists()) {
                 throw new InvalidArgumentException('Kode AZHR ini sudah terdaftar di Data Reward.');
