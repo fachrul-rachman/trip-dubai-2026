@@ -135,12 +135,14 @@ final class RegistrationsController
                 'review' => DB::table('document_reviews')->where('document_id', $proof->getKey())->first(),
                 'amount' => $proof->payment_amount ?? $registration->payable_total,
                 'sender' => $proof->payment_sender ?? $registration->transfer_sender_name,
+                'transfer_date' => $proof->transfer_date,
             ],
             'additional_proofs' => $docs->where('type', 'transfer_proof')->skip(1)->map(fn (TripDocument $document) => [
                 'id' => $document->getKey(), 'type' => $document->type, 'version' => $document->version,
                 'status' => $document->ai_status, 'message' => $document->correction_message,
                 'review' => DB::table('document_reviews')->where('document_id', $document->getKey())->first(),
                 'amount' => $document->payment_amount, 'sender' => $document->payment_sender,
+                'transfer_date' => $document->transfer_date,
             ])->values(),
             'notice' => $request->session()->get('admin_notice'),
         ]);

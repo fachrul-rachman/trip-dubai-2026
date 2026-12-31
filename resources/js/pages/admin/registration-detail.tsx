@@ -29,6 +29,7 @@ type Doc = {
     review?: { checked: boolean; notes: string | null } | null;
     amount?: number;
     sender?: string | null;
+    transfer_date?: string | null;
 };
 type Person = {
     slot: number;
@@ -472,6 +473,15 @@ function PaymentEvidence({
                                         money(item.amount)}
                                 </h3>
                                 <p>{item.sender ?? 'Belum dicantumkan'}</p>
+                                <p>
+                                    Tanggal transfer{' '}
+                                    {item.transfer_date
+                                        ? item.transfer_date
+                                              .split('-')
+                                              .reverse()
+                                              .join('/')
+                                        : 'belum diisi'}
+                                </p>
                                 <Document
                                     key={`${item.id}-${item.version}`}
                                     doc={item}

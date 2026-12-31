@@ -158,6 +158,11 @@ final class DraftEditor
         $participants = self::slots($draft)->get();
         $documents = TripDocument::query()->whereIn('participant_id', $participants->modelKeys())->get()->groupBy('participant_id');
         $proof = TripDocument::query()->where('registration_draft_id', $draft->getKey())->first();
+        $previousTransfers = $draft->amends_registration_id === null ? [] : RegistrationRevision::previousTransfers($draft)
+            ->orderBy('id')->get()->map(fn (TripDocument $transfer): array => [
+                'id' => $transfer->getKey(),
+                'date' => $draft->previous_transfer_dates[$transfer->getKey()] ?? $transfer->transfer_date,
+            ])->all();
         $rows = $participants->map(fn (Participant $participant) => self::participantState(
             $participant, $documents->get($participant->getKey(), collect())
         ))->values();
@@ -180,6 +185,8 @@ final class DraftEditor
                 && $rows->every(fn (array $row): bool => $row['complete'])
             ),
             'transfer_sender_name' => $draft->transfer_sender_name,
+            'transfer_date' => $draft->transfer_date,
+            'previous_transfers' => $previousTransfers,
             'participants' => $rows->all(),
             'proof' => $proof === null ? null : self::documentState($proof),
         ];

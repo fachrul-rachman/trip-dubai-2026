@@ -260,6 +260,7 @@ test('charges Dubai reward the difference and requires proof for the locked amou
     ProgramSetting::query()->findOrFail(1)->forceFill(['reward_subsidy' => 25750000])->saveOrFail();
     $this->getJson('/daftar/ringkasan')->assertJsonPath('quote.total', 750000);
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Rekening Simulasi'])->assertOk();
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-01'])->assertOk();
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable();
     uploadPublicPhoto($this, 0, 'transfer_proof');
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.payable', true);
@@ -325,6 +326,12 @@ test('freezes a positive quote and recovers it once for an audited submission af
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable()->assertJsonValidationErrors('transfer_sender_name');
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => '  Rekening Simulasi  '])
         ->assertOk()->assertJsonPath('draft.transfer_sender_name', 'Rekening Simulasi');
+    $this->getJson('/daftar/status')->assertJsonPath('draft.transfer_date', null);
+    $this->postJson('/daftar/kirim', ['confirm' => true])->assertUnprocessable()->assertJsonValidationErrors('transfer_date');
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-02-30'])->assertUnprocessable()->assertJsonValidationErrors('transfer_date');
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => now('Asia/Jakarta')->addDay()->toDateString()])
+        ->assertUnprocessable()->assertJsonValidationErrors('transfer_date');
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-02'])->assertOk()->assertJsonPath('draft.transfer_date', '2026-01-02');
     $this->getJson('/daftar/status')->assertOk()->assertJsonPath('draft.transfer_sender_name', 'Rekening Simulasi');
     expect(DB::table('registration_drafts')->value('transfer_sender_name'))->not->toBe('Rekening Simulasi');
 
@@ -394,6 +401,7 @@ test('exports sorted bookings with revocable 90 day travel photo links', functio
     $summary = $this->getJson('/daftar/ringkasan')->assertOk();
     $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Rekening Simulasi'])->assertOk();
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-01'])->assertOk();
     uploadPublicPhoto($this, 0, 'transfer_proof');
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk();
     $paid = Registration::query()->sole();
@@ -566,10 +574,12 @@ test('reopens verified registrations, updates photos without paying, and preserv
     $summary = $this->getJson('/daftar/ringkasan')->assertOk();
     $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Initial Synthetic Sender'])->assertOk();
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-01'])->assertOk();
     uploadPublicPhoto($this, 0, 'transfer_proof');
     $reference = $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->json('receipt.reference');
     $registration = Registration::query()->sole();
     $originalProof = TripDocument::query()->where('type', 'transfer_proof')->sole();
+    $originalProof->forceFill(['transfer_date' => null])->saveOrFail();
     $originalKtp = TripDocument::query()->where('type', 'ktp')->sole();
     $originalKk = TripDocument::query()->where('type', 'kk')->sole();
     // Simulate an older submission with no portrait yet.
@@ -582,6 +592,11 @@ test('reopens verified registrations, updates photos without paying, and preserv
     $response = $this->postJson('/daftar/perbarui', $verification)->assertCreated()
         ->assertJsonPath('draft.original_count', 1)->assertJsonPath('draft.participants.0.trip', 'dubai');
     $this->withCookie(DraftAccess::COOKIE, $response->getCookie(DraftAccess::COOKIE)->getValue());
+    $this->getJson('/daftar/status')->assertJsonPath('draft.previous_transfers.0.date', null);
+    $this->patchJson('/daftar/pembayaran/tanggal/999999', ['transfer_date' => '2026-01-03'])->assertNotFound();
+    $this->patchJson('/daftar/pembayaran/tanggal/'.$originalProof->getKey(), ['transfer_date' => '2026-01-03'])
+        ->assertOk()->assertJsonPath('draft.previous_transfers.0.date', '2026-01-03');
+    expect($originalProof->fresh()->transfer_date)->toBeNull();
     $this->patchJson('/daftar/peserta/1', publicSlotInput('dubai_umrah'))->assertConflict();
     $this->patchJson('/daftar/peserta', ['count' => 0, 'confirm_removal' => true])->assertOk();
     $this->postJson('/daftar/persetujuan', ['authority' => true])->assertOk();
@@ -600,6 +615,7 @@ test('reopens verified registrations, updates photos without paying, and preserv
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt', $receipt);
     $this->getJson('/daftar/status')->assertJsonPath('receipt', $receipt);
     expect($registration->fresh()->payable_total)->toBe(750000)->and($originalKtp->fresh()->version)->toBe($originalKtp->version);
+    expect($originalProof->fresh()->transfer_date)->toBe('2026-01-03');
     expect($originalKk->fresh()->version)->toBe($originalKk->version + 1)
         ->and(Participant::query()->whereNotNull('registration_id')->sole()->kk_number)->toBe('0000000000000086');
     $this->assertDatabaseCount('participants', 1);
@@ -618,6 +634,7 @@ test('reopens verified registrations, updates photos without paying, and preserv
     $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 26000000);
     $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Additional Synthetic Sender'])->assertOk();
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-04'])->assertOk();
     uploadPublicPhoto($this, 0, 'transfer_proof');
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.reference', $reference)
         ->assertJsonPath('receipt.payable', true);
@@ -632,7 +649,8 @@ test('reopens verified registrations, updates photos without paying, and preserv
     $admin = Admin::query()->create(['phone' => '+10000000000', 'password' => 'SyntheticPassword123!']);
     $this->actingAs($admin, 'admin')->get(route('admin.registrations.show', $registration->reference))
         ->assertInertia(fn ($page) => $page->where('proof.amount', 750000)->where('additional_proofs.0.amount', 26000000)
-            ->where('additional_proofs.0.sender', 'Additional Synthetic Sender'));
+            ->where('additional_proofs.0.sender', 'Additional Synthetic Sender')->where('proof.transfer_date', '2026-01-03')
+            ->where('additional_proofs.0.transfer_date', '2026-01-04'));
     $file = tempnam(sys_get_temp_dir(), 'trip-update-export-');
     try {
         file_put_contents($file, $this->post(route('admin.registrations.export'))->assertOk()->streamedContent());
@@ -642,6 +660,9 @@ test('reopens verified registrations, updates photos without paying, and preserv
         expect($payments->getCell('C2')->getValue())->toBe(750000)
             ->and($payments->getCell('C3')->getValue())->toBe(26000000)
             ->and($payments->getCell('E3')->getValue())->toBe('Additional Synthetic Sender')
+            ->and($payments->getCell('I1')->getValue())->toBe('Tanggal transfer')
+            ->and($payments->getCell('I2')->getValue())->toBe('2026-01-03')
+            ->and($payments->getCell('I3')->getValue())->toBe('2026-01-04')
             ->and($payments->getCell('F3')->getHyperlink()->getUrl())->toContain('/berkas-travel/');
         expect($people->getCell('U1')->getValue())->toBe('Bukti transfer')
             ->and($people->getCell('V1')->getValue())->toBe('Bukti transfer tambahan 1')
@@ -672,6 +693,7 @@ test('increases submitted reward allocation, converts existing slots, and charge
     $summary = $this->getJson('/daftar/ringkasan')->assertOk()->assertJsonPath('quote.total', 27250000);
     $this->postJson('/daftar/pembayaran', ['signature' => $summary->json('signature')])->assertOk();
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Synthetic First Transfer'])->assertOk();
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-01'])->assertOk();
     uploadPublicPhoto($this, 0, 'transfer_proof');
     $reference = $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->json('receipt.reference');
     $originalProof = TripDocument::query()->where('type', 'transfer_proof')->sole();
@@ -709,6 +731,7 @@ test('increases submitted reward allocation, converts existing slots, and charge
     $increase(5)->assertSessionHasErrors('revision');
     expect($reward->fresh()->allocation)->toBe(4);
     $this->patchJson('/daftar/pembayaran/pengirim', ['transfer_sender_name' => 'Synthetic Second Transfer'])->assertOk();
+    $this->patchJson('/daftar/pembayaran/tanggal', ['transfer_date' => '2026-01-02'])->assertOk();
     uploadPublicPhoto($this, 0, 'transfer_proof');
     $this->postJson('/daftar/kirim', ['confirm' => true])->assertOk()->assertJsonPath('receipt.reference', $reference);
     expect(Participant::query()->where('category', 'reward')->count())->toBe(4)

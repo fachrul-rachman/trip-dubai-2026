@@ -85,6 +85,36 @@ final class CheckoutController
         });
     }
 
+    public function saveTransferDate(Request $request, ?int $proof = null): JsonResponse
+    {
+        $today = now('Asia/Jakarta')->toDateString();
+        $data = $request->validate([
+            'transfer_date' => ['present', 'nullable', 'date_format:Y-m-d', 'after_or_equal:0001-01-01', 'before_or_equal:'.$today],
+        ], ['transfer_date.*' => 'Isi tanggal transfer yang valid dan tidak melebihi hari ini.']);
+
+        return DB::transaction(function () use ($request, $data, $proof): JsonResponse {
+            $draft = DraftAccess::required($request);
+            if ($proof === null) {
+                abort_if($draft->payment_locked_at === null, 422, 'Pendaftaran ini belum memiliki pembayaran.');
+                $draft->forceFill(['transfer_date' => $data['transfer_date']])->saveOrFail();
+            } else {
+                $previous = RegistrationRevision::previousTransfers($draft)->findOrFail($proof);
+                if ($previous->transfer_date !== null && $data['transfer_date'] === null) {
+                    throw ValidationException::withMessages(['transfer_date' => 'Isi tanggal transfer pengganti.']);
+                }
+                $dates = $draft->previous_transfer_dates ?? [];
+                if ($previous->transfer_date === $data['transfer_date']) {
+                    unset($dates[$proof]);
+                } else {
+                    $dates[$proof] = $data['transfer_date'];
+                }
+                $draft->forceFill(['previous_transfer_dates' => $dates])->saveOrFail();
+            }
+
+            return response()->json(['draft' => DraftEditor::state($draft)]);
+        });
+    }
+
     public function submit(Request $request): JsonResponse
     {
         $digest = DraftAccess::digest($request) ?? abort(410, DraftAccess::MISSING);
@@ -118,6 +148,9 @@ final class CheckoutController
                     $sender = $draft->transfer_sender_name;
                     if ($sender === null) {
                         throw ValidationException::withMessages(['transfer_sender_name' => 'Isi nama pemilik rekening pengirim sebelum mengirim pendaftaran.']);
+                    }
+                    if ($draft->transfer_date === null) {
+                        throw ValidationException::withMessages(['transfer_date' => 'Isi tanggal transfer sebelum mengirim pendaftaran.']);
                     }
                     $proof = TripDocument::query()->where('registration_draft_id', $draft->getKey())->lockForUpdate()->first();
                     abort_unless($proof !== null && in_array($proof->ai_status, ['valid', 'manual_review'], true), 422, 'Lengkapi pemeriksaan bukti transfer.');
@@ -160,7 +193,8 @@ final class CheckoutController
                     ])->saveOrFail();
                 }
                 $proof?->forceFill(['registration_draft_id' => null, 'registration_id' => $registration->getKey(),
-                    'payment_amount' => $quote['total'], 'payment_account' => $draft->locked_bank_account, 'payment_sender' => $sender])->saveOrFail();
+                    'payment_amount' => $quote['total'], 'payment_account' => $draft->locked_bank_account, 'payment_sender' => $sender,
+                    'transfer_date' => $draft->transfer_date])->saveOrFail();
 
                 $this->finish($draft, $registration, $settings);
 

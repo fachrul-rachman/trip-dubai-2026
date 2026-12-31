@@ -51,6 +51,8 @@ type Draft = {
     locked: boolean;
     summary_ready: boolean;
     transfer_sender_name: string | null;
+    transfer_date: string | null;
+    previous_transfers: { id: number; date: string | null }[];
     participants: Participant[];
     proof: DocumentStatus | null;
 };
@@ -316,6 +318,34 @@ function Photo({
     );
 }
 
+function TransferDate({
+    label,
+    value,
+    busy,
+    required,
+    onChange,
+}: {
+    label: string;
+    value: string | null;
+    busy: boolean;
+    required?: boolean;
+    onChange: (value: string) => void;
+}) {
+    return (
+        <label className="admin-label max-w-xs">
+            {label}
+            <input
+                className="admin-input mt-1"
+                type="date"
+                value={value ?? ''}
+                disabled={busy}
+                required={required}
+                onChange={(event) => onChange(event.target.value)}
+            />
+        </label>
+    );
+}
+
 export default function Registration() {
     const [state, setState] = useState<State | null>(null);
     const [checkout, setCheckout] = useState<Checkout | null>(null);
@@ -515,6 +545,17 @@ export default function Registration() {
         applyDraft(result.draft);
         return result.draft;
     };
+    const saveTransferDate = (value: string, proof?: number) =>
+        run(async () => {
+            await flush();
+            await mutate(
+                proof === undefined
+                    ? 'pembayaran/tanggal'
+                    : `pembayaran/tanggal/${proof}`,
+                'PATCH',
+                { transfer_date: value || null },
+            );
+        });
     const openSummary = async () => {
         await flush();
         await mutate('langkah', 'PATCH', { step: 'summary', slot });
@@ -1657,6 +1698,40 @@ export default function Registration() {
                                     </p>
                                 </>
                             )}
+                            {draft.previous_transfers.length > 0 && (
+                                <section
+                                    className="space-y-3"
+                                    aria-label="Tanggal transfer sebelumnya"
+                                >
+                                    <h3 className="font-semibold">
+                                        Tanggal transfer sebelumnya
+                                    </h3>
+                                    <p className="text-sm text-slate-700">
+                                        Lengkapi atau perbaiki tanggal sesuai
+                                        bukti transfer yang sudah dikirim.
+                                    </p>
+                                    {draft.previous_transfers.map(
+                                        (item, index) => (
+                                            <TransferDate
+                                                key={item.id}
+                                                label={
+                                                    index === 0
+                                                        ? 'Transfer awal'
+                                                        : `Transfer tambahan ${index}`
+                                                }
+                                                value={item.date}
+                                                busy={busy}
+                                                onChange={(value) =>
+                                                    void saveTransferDate(
+                                                        value,
+                                                        item.id,
+                                                    )
+                                                }
+                                            />
+                                        ),
+                                    )}
+                                </section>
+                            )}
                             {!draft.consent && consentPanel}
                             {draft.consent && !documentsReady && (
                                 <p role="status">
@@ -1917,6 +1992,20 @@ export default function Registration() {
                                         {saveState}
                                     </p>
                                 )}
+                                <div className="mt-4">
+                                    <TransferDate
+                                        label="Tanggal transfer (wajib)"
+                                        value={draft.transfer_date}
+                                        busy={busy}
+                                        required
+                                        onChange={(value) =>
+                                            void saveTransferDate(value)
+                                        }
+                                    />
+                                    <p className="mt-2 text-sm text-slate-700">
+                                        Pilih tanggal sesuai bukti transfer.
+                                    </p>
+                                </div>
                                 <Photo
                                     slot={0}
                                     type="transfer_proof"
@@ -1964,6 +2053,7 @@ export default function Registration() {
                                         !confirm ||
                                         !checkout.can_submit ||
                                         !senderName.trim() ||
+                                        !draft.transfer_date ||
                                         !accepted(draft.proof) ||
                                         !documentsReady ||
                                         !!missingGender

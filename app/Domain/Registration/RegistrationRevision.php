@@ -8,6 +8,7 @@ use App\Models\Participant;
 use App\Models\Registration;
 use App\Models\RegistrationDraft;
 use App\Models\TripDocument;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
 final class RegistrationRevision
@@ -102,6 +103,13 @@ final class RegistrationRevision
         ]));
     }
 
+    /** @return Builder<TripDocument> */
+    public static function previousTransfers(RegistrationDraft $draft): Builder
+    {
+        return TripDocument::query()->where('type', 'transfer_proof')->whereNotNull('registration_id')
+            ->where('registration_id', $draft->amends_registration_id);
+    }
+
     /**
      * @param  array<string, mixed>  $quote
      * @param  array<int, array<string, string>>  $identities
@@ -140,6 +148,10 @@ final class RegistrationRevision
             }
         }
 
+        foreach ($draft->previous_transfer_dates ?? [] as $id => $date) {
+            self::previousTransfers($draft)->lockForUpdate()->findOrFail($id)->forceFill(['transfer_date' => $date])->saveOrFail();
+        }
+
         if ($proof !== null) {
             // Snapshot legacy payment before increasing the registration total.
             foreach (TripDocument::query()->where('registration_id', $registration->getKey())->whereNull('payment_amount')->get() as $previous) {
@@ -147,7 +159,8 @@ final class RegistrationRevision
                     'payment_sender' => $registration->transfer_sender_name])->saveOrFail();
             }
             $proof->forceFill(['registration_draft_id' => null, 'registration_id' => $registration->getKey(),
-                'payment_amount' => $quote['total'], 'payment_account' => $draft->locked_bank_account, 'payment_sender' => $sender])->saveOrFail();
+                'payment_amount' => $quote['total'], 'payment_account' => $draft->locked_bank_account, 'payment_sender' => $sender,
+                'transfer_date' => $draft->transfer_date])->saveOrFail();
         }
         $total = $registration->payable_total + $quote['total'];
         $registration->forceFill([

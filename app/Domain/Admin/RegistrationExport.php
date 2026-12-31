@@ -46,7 +46,7 @@ final class RegistrationExport
         ];
         self::header($payments, ['Referensi' => 24, 'Kode AZHR' => 18, 'Nominal (Rp)' => 22,
             'Rekening tujuan' => 30, 'Nama pemilik rekening pengirim' => 36, 'Bukti transfer' => 20,
-            'Pemeriksaan bukti' => 24, 'Tautan berlaku sampai (WIB)' => 30]);
+            'Pemeriksaan bukti' => 24, 'Tautan berlaku sampai (WIB)' => 30, 'Tanggal transfer' => 20]);
 
         $registrationRow = $participantRow = $paymentRow = 2;
         $firstProofColumn = count($participantColumns) + 1;
@@ -97,7 +97,8 @@ final class RegistrationExport
                     self::row($payments, $paymentRow, [$entry->reference, $entry->agency_code,
                         $paymentProof->payment_amount ?? $entry->payable_total, $paymentProof->payment_account ?? $entry->bank_account,
                         $paymentProof->payment_sender ?? $entry->transfer_sender_name, null,
-                        $paymentReview && $paymentReview->checked && (int) $paymentReview->document_version === $paymentProof->version ? 'Sudah diperiksa' : 'Belum diperiksa', $expiry]);
+                        $paymentReview && $paymentReview->checked && (int) $paymentReview->document_version === $paymentProof->version ? 'Sudah diperiksa' : 'Belum diperiksa', $expiry,
+                        $paymentProof->transfer_date]);
                     self::documentLink($payments, 'F'.$paymentRow++, $grant, $paymentProof);
                 }
 
@@ -138,7 +139,7 @@ final class RegistrationExport
 
         $registrations->setAutoFilter('A1:L'.($registrationRow - 1));
         $participants->setAutoFilter('A1:'.$participants->getHighestColumn().($participantRow - 1));
-        $payments->setAutoFilter('A1:H'.($paymentRow - 1));
+        $payments->setAutoFilter('A1:I'.($paymentRow - 1));
 
         $file = tmpfile();
         if ($file === false) {

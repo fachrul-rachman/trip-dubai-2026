@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $payment_amount
  * @property string|null $payment_account
  * @property string|null $payment_sender
+ * @property string|null $transfer_date
  */
 #[Hidden(['object_key', 'payment_account', 'payment_sender'])]
 final class TripDocument extends Model
